@@ -9,6 +9,7 @@ router.use(authMiddleware);
 
 // Endpoint ini akan menangani GET /api/users
 router.get('/', UserController.getAllUsers);
+router.get('/approvers', UserController.getReceiptApprovers);
 router.get('/:id', UserController.getUserById);
 router.post('/', UserController.createUser);
 router.put('/:id', UserController.updateUser);

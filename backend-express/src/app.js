@@ -26,6 +26,7 @@ const workspaceRoutes = require('./routes/workspaceRoutes');
 const stockpointRoutes = require('./routes/stockpointRoutes');
 const spreadsheetRoutes = require('./routes/spreadsheetRoutes.js');
 const monitorRouter = require('./routes/monitorRoutes.js');
+const digitalReceiptRoutes = require('./routes/receiptRoutes.js');
 
 app.set("trust proxy", true);
 
@@ -41,6 +42,8 @@ app.use(cors({
 app.use("/uploads", express.static(path.join(__dirname, "..", "public", "uploads")));
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
 
+
+
 // =========================================================================
 app.use("/api/ocr", ocrRoute);
 app.use("/api/auth", authRoute);
@@ -51,6 +54,7 @@ app.use('/api/workspace', workspaceRoutes);
 app.use('/api/stock-points', stockpointRoutes);
 app.use('/api/spreadsheets', spreadsheetRoutes);
 app.use('/api/monitor', monitorRouter);
+app.use('/api/receipts', digitalReceiptRoutes);
 
 app.get("/", (req, res) => {
   res.send("Express Server Running 🚀");

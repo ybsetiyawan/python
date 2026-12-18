@@ -98,6 +98,18 @@
           <span class="text-slate-700 font-weight-medium">{{ item.email }}</span>
         </template>
 
+        <!-- Kolom Hak Approve BAST -->
+        <template v-slot:item.can_approve_receipt="{ item }">
+          <v-chip
+            size="small"
+            variant="tonal"
+            :color="item.can_approve_receipt ? 'success' : 'grey'"
+            class="font-weight-bold"
+          >
+            {{ item.can_approve_receipt ? 'Y' : 'N' }}
+          </v-chip>
+        </template>
+
         <!-- Kolom Tanggal Dibuat -->
         <template v-slot:item.created_at="{ item }">
           <span class="text-slate-500 text-caption">{{ formatDate(item.created_at || item.createdAt) }}</span>
@@ -184,6 +196,19 @@
               hide-details="auto"
             ></v-text-field>
           </div>
+
+          <v-card variant="outlined" class="rounded-xl pa-3 mb-3 bg-slate-50">
+            <v-switch
+              v-model="form.can_approve_receipt"
+              color="indigo-darken-2"
+              density="compact"
+              hide-details
+              label="Izinkan sebagai Penerima / Approver BAST"
+            ></v-switch>
+            <div class="text-caption text-slate-500 mt-1">
+              Akun akan muncul di pilihan penerima Tanda Terima Digital.
+            </div>
+          </v-card>
 
           <div class="d-flex justify-end mt-5" style="gap: 8px;">
             <v-btn
@@ -380,6 +405,7 @@ const showToast = (message: string, type: 'success' | 'error' = 'success') => {
 const headers = [
   { title: 'Nama Pengguna', key: 'name' },
   { title: 'Email', key: 'email' },
+  { title: 'Approve BAST', key: 'can_approve_receipt', width: '150px' },
   { title: 'Terdaftar', key: 'created_at', width: '160px' },
   { title: 'Aksi', key: 'actions', align: 'end' as const, sortable: false, width: '140px' }
 ]
@@ -393,7 +419,8 @@ const dialog = reactive({
 const form = reactive({
   name: '',
   email: '',
-  password: ''
+  password: '',
+  can_approve_receipt: false
 })
 
 const bulkDialog = reactive({
@@ -449,6 +476,7 @@ const openAddDialog = () => {
   form.name = ''
   form.email = ''
   form.password = ''
+  form.can_approve_receipt = false
   dialog.show = true
 }
 
@@ -458,6 +486,7 @@ const openEditDialog = (item: any) => {
   form.name = item.name
   form.email = item.email
   form.password = ''
+  form.can_approve_receipt = Boolean(item.can_approve_receipt)
   dialog.show = true
 }
 
@@ -476,14 +505,18 @@ const saveUser = async () => {
         method: 'PUT',
         body: {
           name: form.name,
-          email: form.email
+          email: form.email,
+          can_approve_receipt: form.can_approve_receipt
         }
       })
       showToast('Data user berhasil diperbarui!')
     } else {
       await $api('/users', {
         method: 'POST',
-        body: form
+        body: {
+          ...form,
+          can_approve_receipt: form.can_approve_receipt
+        }
       })
       showToast('User baru berhasil ditambahkan!')
     }

@@ -13,6 +13,22 @@ class UserController {
       return res.status(500).json({ success: false, error: err.message });
     }
   }
+  // Daftar akun yang diizinkan approve/menerima BAST
+  static async getReceiptApprovers(req, res) {
+    try {
+      const approvers = await UserRepository.findReceiptApprovers();
+      return res.json({
+        success: true,
+        data: approvers,
+      });
+    } catch (err) {
+      console.error('Error getReceiptApprovers:', err);
+      return res.status(500).json({
+        success: false,
+        error: err.message || 'Gagal memuat daftar akun penerima',
+      });
+    }
+  }
 
   // Ambil detail user berdasarkan ID
   static async getUserById(req, res) {
@@ -32,76 +48,90 @@ class UserController {
   }
 
   // Tambah User Baru (Mendukung data tunggal maupun banyak/bulk sekaligus)
-  static async createUser(req, res) {
-  try {
-    const users = Array.isArray(req.body) ? req.body : [req.body];
+ static async createUser(req, res) {
+    try {
+      const users = Array.isArray(req.body) ? req.body : [req.body];
 
-    for (const user of users) {
-      if (!user.name || !user.email || !user.password) {
-        return res.status(400).json({ success: false, error: "Semua field wajib diisi (ada data tidak lengkap)" });
-      }
-    }
-
-    const results = [];
-    const skipped = [];
-
-    for (const user of users) {
-      const email = user.email.toLowerCase().trim();
-      const { name, password } = user;
-
-      try {
-        // Cek apakah email sudah terdaftar di database
-        const existingUser = await UserRepository.findByEmail(email);
-        if (existingUser) {
-          // Lewati (skip) jika sudah ada dan catat sebagai data yang dilewati
-          skipped.push({ email, reason: "Email sudah terdaftar" });
-          continue;
-        }
-
-        const saltRounds = 10;
-        const hashedPassword = await bcrypt.hash(password, saltRounds);
-
-        const newUser = {
-          id: uuidv4(),
-          name,
-          email,
-          hashedPassword
-        };
-
-        // Otomatis tersimpan dan mendapat akses menu Dashboard
-        const created = await UserRepository.create(newUser);
-        results.push(created);
-
-      } catch (innerErr) {
-        // Jika terjadi error saat proses insert (misal duplikat tak terduga), lewati dan catat
-        if (innerErr.code === '23505') {
-          skipped.push({ email, reason: "Duplicate key violation" });
-        } else {
-          // Lempar kembali jika error server lainnya
-          throw innerErr;
+      for (const user of users) {
+        if (!user.name || !user.email || !user.password) {
+          return res.status(400).json({ success: false, error: "Semua field wajib diisi (ada data tidak lengkap)" });
         }
       }
+
+      const results = [];
+      const skipped = [];
+
+      for (const user of users) {
+        const email = user.email.toLowerCase().trim();
+        const { name, password } = user;
+        const canApproveReceipt = Boolean(
+          user.can_approve_receipt ?? user.canApproveReceipt ?? false
+        );
+
+        try {
+          // Cek apakah email sudah terdaftar di database
+          const existingUser = await UserRepository.findByEmail(email);
+          if (existingUser) {
+            // Lewati (skip) jika sudah ada dan catat sebagai data yang dilewati
+            skipped.push({ email, reason: "Email sudah terdaftar" });
+            continue;
+          }
+
+          const saltRounds = 10;
+          const hashedPassword = await bcrypt.hash(password, saltRounds);
+
+          const newUser = {
+            id: uuidv4(),
+            name,
+            email,
+            hashedPassword,
+            canApproveReceipt
+          };
+
+          // Otomatis tersimpan dan mendapat akses menu Dashboard
+          const created = await UserRepository.create(newUser);
+          results.push(created);
+
+        } catch (innerErr) {
+          // Jika terjadi error saat proses insert (misal duplikat tak terduga), lewati dan catat
+          if (innerErr.code === '23505') {
+            skipped.push({ email, reason: "Duplicate key violation" });
+          } else {
+            // Lempar kembali jika error server lainnya
+            throw innerErr;
+          }
+        }
+      }
+
+      return res.status(201).json({
+        success: true,
+        message: `Berhasil menambahkan ${results.length} user (${skipped.length} data dilewati karena duplikat).`,
+        count: results.length,
+        skipped_count: skipped.length,
+        skipped_data: skipped,
+        data: Array.isArray(req.body) ? results : (results[0] || null)
+      });
+
+    } catch (err) {
+      console.error("Error createUser:", err);
+      return res.status(500).json({ success: false, error: err.message });
     }
-
-    return res.status(201).json({
-      success: true,
-      message: `Berhasil menambahkan ${results.length} user (${skipped.length} data dilewati karena duplikat).`,
-      count: results.length,
-      skipped_count: skipped.length,
-      skipped_data: skipped,
-      data: Array.isArray(req.body) ? results : (results[0] || null)
-    });
-
-  } catch (err) {
-    console.error("Error createUser:", err);
-    return res.status(500).json({ success: false, error: err.message });
   }
-}
+
   // Update User
   static async updateUser(req, res) {
     try {
       const { id } = req.params;
       const { name, email, password } = req.body;
+      const rawCanApprove = req.body.can_approve_receipt ?? req.body.canApproveReceipt;
+      const canApproveReceipt =
+        typeof rawCanApprove === 'boolean'
+          ? rawCanApprove
+          : rawCanApprove === 'true'
+            ? true
+            : rawCanApprove === 'false'
+              ? false
+              : undefined;
 
       const existingUser = await UserRepository.findById(id);
       if (!existingUser) {
@@ -124,7 +154,8 @@ class UserController {
       const updateData = {
         name: name !== undefined ? name : null,
         email: email !== undefined ? email : null,
-        hashedPassword
+        hashedPassword,
+        canApproveReceipt
       };
 
       const updated = await UserRepository.update(id, updateData);

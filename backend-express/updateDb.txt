@@ -1,1 +1,171 @@
-ALTER TABLE stock_points ADD COLUMN ip_gateway VARCHAR(50);
+-- 1. Header Tanda Terima (Dipakai bersama untuk semua tipe: Faktur & Non-Faktur)
+CREATE TABLE digital_receipts (
+    id                      UUID PRIMARY KEY, -- Diisi backend Express (crypto.randomUUID())
+    receipt_number          VARCHAR(60) NOT NULL UNIQUE, -- Contoh: TT/EDP-SBY/2026/12/0001
+    receipt_type            VARCHAR(20) NOT NULL
+                            CHECK (receipt_type IN ('HANDOVER', 'LOAN', 'RETURN', 'SERVICE', 'INVOICE')),
+    status                  VARCHAR(20) NOT NULL DEFAULT 'DRAFT'
+                            CHECK (status IN ('DRAFT', 'PENDING_SIGN', 'PARTIAL', 'COMPLETED', 'VOID')),
+
+    -- Referensi dokumen asal (opsional, untuk RETURN / SERVICE dari HANDOVER atau LOAN sebelumnya)
+    source_receipt_id       UUID REFERENCES digital_receipts(id),
+
+    -- Konteks Cabang / Stock Point
+    plant_cd                VARCHAR(10) NOT NULL DEFAULT '5217',
+    nama_cab                VARCHAR(20) NOT NULL DEFAULT 'IAPSBY',
+    kode_spoint             VARCHAR(20),
+    nama_spoint_snapshot    VARCHAR(120),
+    area_snapshot           VARCHAR(80),
+
+    -- Wajib Mengikat ke Akun EDPSBY
+    sender_user_id          UUID NOT NULL REFERENCES users(id),
+    receiver_user_id        UUID NOT NULL REFERENCES users(id),
+
+    -- Khusus Peminjaman (LOAN)
+    due_return_date         DATE,
+
+    -- Ringkasan Cepat (untuk list/dashboard tanpa harus COUNT/SUM terus-menerus)
+    item_count              INTEGER NOT NULL DEFAULT 0,
+    total_amount            NUMERIC(18, 2) NOT NULL DEFAULT 0,
+
+    -- Bukti Tanda Tangan & Penguncian Dokumen
+    signature_sender_path   TEXT,
+    signature_receiver_path TEXT,
+    signed_by_user_id       UUID REFERENCES users(id),
+    signed_ip               INET,
+    signed_ua               TEXT,
+    signed_at               TIMESTAMPTZ,
+
+    -- Catatan & Pembatalan
+    note                    TEXT,
+    void_reason             TEXT,
+    voided_by_user_id       UUID REFERENCES users(id),
+    voided_at               TIMESTAMPTZ,
+    verification_code       VARCHAR(32) NOT NULL UNIQUE, -- Kode pendek untuk QR Code audit
+
+    -- Metadata
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Detail Barang / Perangkat (Untuk HANDOVER, LOAN, RETURN, SERVICE)
+CREATE TABLE digital_receipt_items (
+    id              UUID PRIMARY KEY, -- Diisi backend Express
+    receipt_id      UUID NOT NULL REFERENCES digital_receipts(id) ON DELETE CASCADE,
+    line_no         INTEGER NOT NULL,
+    item_name       VARCHAR(160) NOT NULL,
+    brand_model     VARCHAR(120),
+    serial_number   VARCHAR(120),
+    asset_tag       VARCHAR(80),
+    qty             INTEGER NOT NULL DEFAULT 1 CHECK (qty > 0),
+    unit            VARCHAR(20) NOT NULL DEFAULT 'UNIT',
+    item_condition  VARCHAR(30) NOT NULL DEFAULT 'BAIK'
+                    CHECK (item_condition IN ('BARU', 'BAIK', 'RUSAK_RINGAN', 'RUSAK_BERAT')),
+    accessories     TEXT, -- Contoh: Adaptor, kabel LAN, tas, mouse
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+                    CHECK (status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'RETURNED')),
+    note            TEXT, -- Catatan statis per barang
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    UNIQUE (receipt_id, line_no)
+);
+
+-- 3. Detail Faktur (Khusus INVOICE — mendukung bulk import 100+ baris)
+CREATE TABLE digital_receipt_invoices (
+    id              UUID PRIMARY KEY, -- Diisi backend Express
+    receipt_id      UUID NOT NULL REFERENCES digital_receipts(id) ON DELETE CASCADE,
+    line_no         INTEGER NOT NULL,
+
+    -- Kolom statis serah terima faktur
+    tanggal         DATE NOT NULL,
+    cust_cd         VARCHAR(30) NOT NULL,
+    cust_nm         VARCHAR(160) NOT NULL,
+    no_invoice      VARCHAR(80) NOT NULL,
+    invoice_date    DATE,
+    due_date        DATE,
+    no_bpb          VARCHAR(80),
+    no_faktur_pajak VARCHAR(80),
+    nominal         NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (nominal >= 0),
+    note            TEXT, -- Kolom statis catatan per faktur
+
+    -- Status konfirmasi saat diterima user tujuan
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+                    CHECK (status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'RETURNED')),
+    verified_at     TIMESTAMPTZ,
+
+    -- Cadangan jika file CSV/XLSX membawa kolom ekstra di luar kolom statis
+    extra_data      JSONB NOT NULL DEFAULT '{}'::jsonb,
+
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    UNIQUE (receipt_id, line_no),
+    UNIQUE (receipt_id, no_invoice)
+);
+
+-- 4. Counter Nomor Urut Atomik (Anti Race Condition)
+CREATE TABLE digital_receipt_sequences (
+    nama_cab        VARCHAR(20) NOT NULL,
+    period_key      VARCHAR(7) NOT NULL, -- Format: YYYY-MM (contoh: 2026-12)
+    last_number     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (nama_cab, period_key)
+);
+
+-- 5. Audit Log Aktivitas
+CREATE TABLE digital_receipt_logs (
+    id              BIGSERIAL PRIMARY KEY,
+    receipt_id      UUID NOT NULL REFERENCES digital_receipts(id) ON DELETE CASCADE,
+    actor_user_id   UUID REFERENCES users(id),
+    action          VARCHAR(40) NOT NULL, -- CREATED, BULK_IMPORTED, SENT, PARTIAL_SIGNED, COMPLETED, VOIDED
+    ip_address      INET,
+    meta_json       JSONB,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Indexes untuk performa pencarian & inbox user
+CREATE INDEX idx_receipts_receiver_status ON digital_receipts (receiver_user_id, status, created_at DESC);
+CREATE INDEX idx_receipts_sender_status   ON digital_receipts (sender_user_id, status, created_at DESC);
+CREATE INDEX idx_receipts_type_status     ON digital_receipts (receipt_type, status);
+CREATE INDEX idx_receipt_items_receipt    ON digital_receipt_items (receipt_id);
+CREATE INDEX idx_receipt_invoices_no      ON digital_receipt_invoices (no_invoice);
+CREATE INDEX idx_receipt_invoices_cust    ON digital_receipt_invoices (cust_cd, tanggal DESC);
+CREATE INDEX idx_receipt_invoices_status  ON digital_receipt_invoices (receipt_id, status);
+CREATE INDEX idx_receipt_logs_receipt     ON digital_receipt_logs (receipt_id, created_at DESC);
+
+
+
+
+ALTER TABLE digital_receipt_items
+  DROP CONSTRAINT IF EXISTS digital_receipt_items_item_condition_check;
+
+ALTER TABLE digital_receipt_items
+  ADD CONSTRAINT digital_receipt_items_item_condition_check
+  CHECK (
+    item_condition IN (
+      'GOOD', 'DAMAGED', 'NEED_CHECK',
+      'BAIK', 'RUSAK', 'PERLU_CEK'
+    )
+  );
+
+
+
+  ALTER TABLE digital_receipt_items
+  ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ NULL;
+
+ALTER TABLE digital_receipt_items
+  ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'PENDING';
+
+
+  ALTER TABLE digital_receipts
+  DROP CONSTRAINT IF EXISTS digital_receipts_status_check;
+
+ALTER TABLE digital_receipts
+  ADD CONSTRAINT digital_receipts_status_check
+  CHECK (status IN ('DRAFT', 'PENDING_SIGN', 'PARTIAL', 'COMPLETED', 'VOID', 'REJECTED'));
+
+
+  ALTER TABLE public.users
+  ADD COLUMN can_approve_receipt boolean NOT NULL DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS idx_users_can_approve_receipt
+  ON public.users (can_approve_receipt)
+  WHERE COALESCE(is_deleted, false) = false;
