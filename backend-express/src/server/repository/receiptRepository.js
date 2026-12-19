@@ -316,28 +316,131 @@ async function addItems(receiptId, items, actorUserId, ipAddress) {
   }
 }
 
+const MAX_BULK_INVOICES = 500;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoDate(val) {
+  if (val === null || val === undefined || String(val).trim() === '') return true;
+  const s = String(val).trim();
+  if (!ISO_DATE_RE.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function normalizeAndValidateInvoices(invoices) {
+  if (!Array.isArray(invoices) || invoices.length === 0) {
+    throw new Error('EMPTY_INVOICES');
+  }
+  if (invoices.length > MAX_BULK_INVOICES) {
+    throw new Error('TOO_MANY_INVOICES');
+  }
+
+  const seenInPayload = new Set();
+  const errors = [];
+  const normalized = [];
+
+  invoices.forEach((inv, idx) => {
+    const rowNum = idx + 1;
+    if (!inv || typeof inv !== 'object') {
+      errors.push(`Baris ${rowNum}: format objek tidak valid`);
+      return;
+    }
+
+    const custCd = String(inv.cust_cd ?? '').trim();
+    const custNm = String(inv.cust_nm ?? '').trim();
+    const noInvoice = String(inv.no_invoice ?? '').trim();
+    const nominal = Number(inv.nominal);
+
+    if (!custCd) errors.push(`Baris ${rowNum}: cust_cd wajib diisi`);
+    if (!noInvoice) errors.push(`Baris ${rowNum}: no_invoice wajib diisi`);
+    if (!Number.isFinite(nominal) || nominal <= 0) {
+      errors.push(`Baris ${rowNum}: nominal harus angka > 0`);
+    }
+
+    if (custCd && noInvoice) {
+      const key = `${custCd.toLowerCase()}::${noInvoice.toLowerCase()}`;
+      if (seenInPayload.has(key)) {
+        errors.push(`Baris ${rowNum}: duplikat no_invoice "${noInvoice}" untuk cust "${custCd}"`);
+      }
+      seenInPayload.add(key);
+    }
+
+    if (!isValidIsoDate(inv.invoice_date)) {
+      errors.push(`Baris ${rowNum}: invoice_date harus YYYY-MM-DD`);
+    }
+    if (!isValidIsoDate(inv.due_date)) {
+      errors.push(`Baris ${rowNum}: due_date harus YYYY-MM-DD`);
+    }
+
+    normalized.push({
+      cust_cd: custCd.slice(0, 50),
+      cust_nm: custNm.slice(0, 150),
+      no_invoice: noInvoice.slice(0, 80),
+      invoice_date: inv.invoice_date ? String(inv.invoice_date).trim() : null,
+      due_date: inv.due_date ? String(inv.due_date).trim() : null,
+      no_bpb: inv.no_bpb ? String(inv.no_bpb).trim().slice(0, 80) : null,
+      no_faktur_pajak: inv.no_faktur_pajak ? String(inv.no_faktur_pajak).trim().slice(0, 80) : null,
+      nominal,
+      note: inv.note ? String(inv.note).trim().slice(0, 500) : null,
+      extra_data:
+        inv.extra_data && typeof inv.extra_data === 'object' && !Array.isArray(inv.extra_data)
+          ? inv.extra_data
+          : {},
+    });
+  });
+
+  if (errors.length > 0) {
+    const err = new Error('INVALID_INVOICE_ROWS');
+    err.code = 'INVALID_INVOICE_ROWS';
+    err.details = errors.slice(0, 20);
+    throw err;
+  }
+
+  return normalized;
+}
+
 async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
+  const validInvoices = normalizeAndValidateInvoices(invoices);
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
     const { rows: receiptRows } = await client.query(
-      `SELECT id, status, receipt_type FROM digital_receipts WHERE id = $1 FOR UPDATE`,
+      `SELECT id, status, receipt_type, sender_user_id FROM digital_receipts WHERE id = $1 FOR UPDATE`,
       [receiptId]
     );
     if (!receiptRows.length) throw new Error('RECEIPT_NOT_FOUND');
     if (receiptRows[0].receipt_type !== 'INVOICE') throw new Error('INVALID_RECEIPT_TYPE');
     if (receiptRows[0].status !== 'DRAFT') throw new Error('RECEIPT_LOCKED');
+    if (actorUserId && String(receiptRows[0].sender_user_id) !== String(actorUserId)) {
+      throw new Error('FORBIDDEN_RECEIPT_OWNER');
+    }
+
+    // Tolak jika ada no_invoice yang sudah ada di receipt ini (lebih aman daripada diam-diam di-skip)
+    const invoiceNumbers = validInvoices.map((r) => r.no_invoice);
+    const { rows: existingRows } = await client.query(
+      `SELECT no_invoice FROM digital_receipt_invoices WHERE receipt_id = $1 AND no_invoice = ANY($2::text[])`,
+      [receiptId, invoiceNumbers]
+    );
+    if (existingRows.length > 0) {
+      const err = new Error('DUPLICATE_INVOICE_IN_RECEIPT');
+      err.code = 'DUPLICATE_INVOICE_IN_RECEIPT';
+      err.details = existingRows.map((r) => r.no_invoice);
+      throw err;
+    }
 
     const { rows: maxRows } = await client.query(
       `SELECT COALESCE(MAX(line_no), 0) AS max_line FROM digital_receipt_invoices WHERE receipt_id = $1`,
       [receiptId]
     );
     let lineNo = Number(maxRows[0].max_line);
+    let insertedCount = 0;
 
     const chunkSize = 200;
-    for (let i = 0; i < invoices.length; i += chunkSize) {
-      const chunk = invoices.slice(i, i + chunkSize);
+    for (let i = 0; i < validInvoices.length; i += chunkSize) {
+      const chunk = validInvoices.slice(i, i + chunkSize);
       const values = [];
       const placeholders = [];
 
@@ -351,30 +454,30 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
           inv.cust_cd,
           inv.cust_nm,
           inv.no_invoice,
-          inv.invoice_date || null,
-          inv.due_date || null,
-          inv.no_bpb || null,
-          inv.no_faktur_pajak || null,
-          Number(inv.nominal || 0),
-          inv.note || null,
-          JSON.stringify(inv.extra_data || {})
+          inv.invoice_date,
+          inv.due_date,
+          inv.no_bpb,
+          inv.no_faktur_pajak,
+          inv.nominal,
+          inv.note,
+          JSON.stringify(inv.extra_data)
         );
         placeholders.push(
           `($${base + 1},$${base + 2},$${base + 3},NOW(),$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13}::jsonb)`
         );
       });
 
-      await client.query(
+      const { rowCount } = await client.query(
         `
         INSERT INTO digital_receipt_invoices (
           id, receipt_id, line_no, tanggal, cust_cd, cust_nm, no_invoice,
           invoice_date, due_date, no_bpb, no_faktur_pajak, nominal, note, extra_data
         )
         VALUES ${placeholders.join(',')}
-        ON CONFLICT (receipt_id, no_invoice) DO NOTHING
         `,
         values
       );
+      insertedCount += rowCount || 0;
     }
 
     const { rows: summaryRows } = await client.query(
@@ -402,7 +505,10 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
       actorUserId,
       action: 'BULK_IMPORTED',
       ipAddress,
-      metaJson: { imported_count: invoices.length, summary: summaryRows[0] },
+      metaJson: {
+        imported_count: insertedCount,
+        summary: summaryRows[0],
+      },
     });
 
     await client.query('COMMIT');
@@ -414,7 +520,6 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
     client.release();
   }
 }
-
 
 async function confirmReceipt(receiptId, actorUserId, { signatureReceiverPath, decisions = [], note }, ipAddress, userAgent) {
   const client = await pool.connect();

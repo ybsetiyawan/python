@@ -381,7 +381,7 @@
           </div>
 
           <v-row dense>
-           <v-col cols="12" class="mb-2">
+            <v-col cols="12" class="mb-2">
               <label class="rc-field-label">Lokasi / Stock Point Akun Anda (Otomatis)</label>
               <div class="rc-location-readonly" :class="{ 'is-warning': !resolvedSenderLocation }">
                 <v-icon
@@ -461,7 +461,7 @@
     </v-dialog>
 
     <!-- DIALOG DETAIL DOKUMEN -->
-    <v-dialog v-model="detailDialog.show" max-width="1160" scrollable>
+    <v-dialog v-model="detailDialog.show" max-width="1220" scrollable>
       <v-card class="rc-detail-card elevation-8 bg-white">
         <div v-if="detailDialog.loading" class="pa-8 text-center">
           <v-progress-circular indeterminate color="indigo-darken-2" size="36" width="3" class="mb-3" />
@@ -628,7 +628,7 @@
                       <v-icon icon="mdi-upload-outline" size="17" class="mr-1" color="indigo-darken-2" />
                       Impor Massal Faktur (CSV / TSV)
                     </h4>
-                    <p>Mendukung delimiter koma (<code>,</code>), titik koma (<code>;</code>), atau tab dari Excel.</p>
+                    <p>Wajib sesuai template resmi, Maks. 2 MB &amp; 1000 baris.</p>
                   </div>
                   <v-btn
                     variant="text"
@@ -645,7 +645,7 @@
                 <v-file-input
                   v-model="bulkInvoice.file"
                   accept=".csv,.txt,.tsv"
-                  label="Pilih file CSV faktur"
+                  label="Pilih file CSV faktur sesuai template"
                   prepend-icon=""
                   prepend-inner-icon="mdi-file-delimited-outline"
                   variant="outlined"
@@ -672,7 +672,7 @@
                       <span>·</span>
                       <span>Total nominal: <strong class="rc-tabular">{{ formatRupiah(previewInvoiceTotal, true) }}</strong></span>
                       <span v-if="bulkInvoice.skipped > 0" class="rc-text-amber">
-                        · {{ bulkInvoice.skipped }} baris dilewati (kode customer / no. invoice kosong)
+                        · {{ bulkInvoice.skipped }} baris bermasalah
                       </span>
                     </div>
                     <v-btn
@@ -681,6 +681,7 @@
                       size="small"
                       class="text-none font-weight-bold rounded-lg"
                       prepend-icon="mdi-database-import-outline"
+                      :disabled="Boolean(bulkInvoice.error)"
                       :loading="bulkInvoice.loading"
                       @click="submitBulkInvoices"
                     >
@@ -689,10 +690,11 @@
                   </div>
 
                   <div class="rc-inner-table-wrap mt-2">
-                    <v-table density="compact">
+                    <v-table density="compact" class="rc-grid-table">
                       <thead>
                         <tr>
-                          <th>Cust</th>
+                          <th style="width: 110px;">Cust Code</th>
+                          <th>Customer</th>
                           <th>No. Invoice</th>
                           <th>Tgl. Invoice</th>
                           <th>Jatuh Tempo</th>
@@ -701,11 +703,14 @@
                       </thead>
                       <tbody>
                         <tr v-for="(row, idx) in bulkInvoice.rows.slice(0, 5)" :key="idx">
-                          <td>{{ row.cust_cd }} — {{ row.cust_nm || '-' }}</td>
-                          <td class="font-weight-bold">{{ row.no_invoice }}</td>
-                          <td>{{ row.invoice_date || '-' }}</td>
-                          <td>{{ row.due_date || '-' }}</td>
-                          <td class="text-right rc-tabular">{{ formatRupiah(row.nominal, true) }}</td>
+                          <td class="rc-nowrap">
+                            <span class="rc-code-pill">{{ row.cust_cd || '-' }}</span>
+                          </td>
+                          <td class="font-weight-medium rc-text-dark">{{ row.cust_nm || '-' }}</td>
+                          <td class="font-weight-bold rc-text-dark rc-nowrap">{{ row.no_invoice }}</td>
+                          <td class="rc-nowrap rc-tabular">{{ row.invoice_date || '-' }}</td>
+                          <td class="rc-nowrap rc-tabular">{{ row.due_date || '-' }}</td>
+                          <td class="text-right font-weight-bold rc-tabular rc-nowrap">{{ formatRupiah(row.nominal, true) }}</td>
                         </tr>
                       </tbody>
                     </v-table>
@@ -814,21 +819,21 @@
                 </div>
 
                 <div v-if="pendingItems.length" class="rc-inner-table-wrap mt-3">
-                  <v-table density="compact">
+                  <v-table density="compact" class="rc-grid-table">
                     <thead>
                       <tr>
                         <th>Barang</th>
                         <th>Merk / SN</th>
                         <th class="text-right">Jumlah</th>
                         <th>Kondisi</th>
-                        <th class="text-right">Aksi</th>
+                        <th class="text-right" style="width: 64px;">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="(it, idx) in pendingItems" :key="idx">
-                        <td class="font-weight-bold">{{ it.item_name }}</td>
+                        <td class="font-weight-bold rc-text-dark">{{ it.item_name }}</td>
                         <td>{{ [it.brand_model, it.serial_number].filter(Boolean).join(' / ') || '-' }}</td>
-                        <td class="text-right rc-tabular">{{ it.qty }} {{ it.unit }}</td>
+                        <td class="text-right rc-tabular rc-nowrap">{{ it.qty }} {{ it.unit }}</td>
                         <td>{{ conditionLabel(it.item_condition) }}</td>
                         <td class="text-right">
                           <v-btn
@@ -850,7 +855,7 @@
                 <v-text-field
                   v-model="detailSearch"
                   prepend-inner-icon="mdi-magnify"
-                  :placeholder="activeReceipt.receipt_type === 'INVOICE' ? 'Cari no. invoice, customer, BPB, faktur pajak...' : 'Cari nama barang, merk, SN, kode aset, catatan...'"
+                  :placeholder="activeReceipt.receipt_type === 'INVOICE' ? 'Cari cust code, customer, no. invoice, BPB, faktur pajak...' : 'Cari nama barang, merk, SN, kode aset, catatan...'"
                   variant="outlined"
                   density="compact"
                   hide-details
@@ -864,17 +869,18 @@
               </div>
 
               <div v-if="activeReceipt.receipt_type === 'INVOICE'" class="rc-detail-table-wrap mb-4">
-                <v-table density="compact" fixed-header>
+                <v-table density="compact" fixed-header class="rc-grid-table">
                   <thead>
                     <tr>
-                      <th style="width: 44px;">#</th>
-                      <th>Tgl. Invoice</th>
-                      <th>Customer</th>
-                      <th>No. Invoice</th>
-                      <th>Jatuh Tempo</th>
-                      <th>No. BPB</th>
-                      <th>Faktur Pajak</th>
-                      <th class="text-right">Nominal</th>
+                      <th style="width: 52px;">#</th>
+                      <th style="width: 112px;">Tgl. Invoice</th>
+                      <th style="width: 112px;">Cust Code</th>
+                      <th style="min-width: 185px;">Customer</th>
+                      <th style="min-width: 145px;">No. Invoice</th>
+                      <th style="width: 112px;">Jatuh Tempo</th>
+                      <th style="width: 105px;">No. BPB / LPB</th>
+                      <th style="width: 150px;">Faktur Pajak</th>
+                      <th class="text-right" style="width: 135px;">Nominal</th>
                       <th style="min-width: 150px;">Catatan</th>
                       <th style="min-width: 150px;">Status</th>
                     </tr>
@@ -882,15 +888,15 @@
                   <tbody>
                     <tr v-for="inv in filteredDetailInvoices" :key="inv.id" :class="{ 'rc-row-match': hasDetailFilter }">
                       <td class="rc-muted rc-tabular">{{ inv.line_no }}</td>
-                      <td class="rc-nowrap">{{ formatShortDate(inv.invoice_date || inv.tanggal) }}</td>
-                      <td>
-                        <div class="font-weight-medium">{{ inv.cust_nm || '-' }}</div>
-                        <div class="rc-cell-sub">{{ inv.cust_cd || '-' }}</div>
+                      <td class="rc-nowrap rc-tabular">{{ formatShortDate(inv.invoice_date || inv.tanggal) }}</td>
+                      <td class="rc-nowrap">
+                        <span class="rc-code-pill">{{ inv.cust_cd || '-' }}</span>
                       </td>
+                      <td class="font-weight-medium rc-text-dark">{{ inv.cust_nm || '-' }}</td>
                       <td class="font-weight-bold rc-text-dark rc-nowrap">{{ inv.no_invoice }}</td>
-                      <td class="rc-nowrap">{{ formatShortDate(inv.due_date) }}</td>
-                      <td>{{ inv.no_bpb || '-' }}</td>
-                      <td class="rc-mono-sm">{{ inv.no_faktur_pajak || '-' }}</td>
+                      <td class="rc-nowrap rc-tabular">{{ formatShortDate(inv.due_date) }}</td>
+                      <td class="rc-nowrap">{{ inv.no_bpb || '-' }}</td>
+                      <td class="rc-mono-sm rc-nowrap">{{ inv.no_faktur_pajak || '-' }}</td>
                       <td class="text-right font-weight-bold rc-tabular rc-nowrap">{{ formatRupiah(inv.nominal, true) }}</td>
                       <td>
                         <v-text-field v-if="canConfirm" v-model="inv.note" density="compact" variant="underlined" hide-details placeholder="Catatan..." />
@@ -915,7 +921,7 @@
                       </td>
                     </tr>
                     <tr v-if="!filteredDetailInvoices.length">
-                      <td colspan="10" class="text-center rc-muted py-6">
+                      <td colspan="11" class="text-center rc-muted py-6">
                         {{ hasDetailFilter ? 'Tidak ada faktur yang cocok dengan pencarian.' : 'Belum ada faktur pada dokumen ini.' }}
                       </td>
                     </tr>
@@ -924,15 +930,15 @@
               </div>
 
               <div v-else class="rc-detail-table-wrap mb-4">
-                <v-table density="compact" fixed-header>
+                <v-table density="compact" fixed-header class="rc-grid-table">
                   <thead>
                     <tr>
-                      <th style="width: 44px;">#</th>
-                      <th>Nama Barang</th>
-                      <th>Merk / Tipe</th>
-                      <th>Seri / Aset</th>
-                      <th class="text-right">Jumlah</th>
-                      <th>Kondisi</th>
+                      <th style="width: 52px;">#</th>
+                      <th style="min-width: 190px;">Nama Barang</th>
+                      <th style="min-width: 140px;">Merk / Tipe</th>
+                      <th style="min-width: 150px;">Seri / Aset</th>
+                      <th class="text-right" style="width: 105px;">Jumlah</th>
+                      <th style="width: 105px;">Kondisi</th>
                       <th style="min-width: 150px;">Catatan</th>
                       <th style="min-width: 150px;">Status</th>
                     </tr>
@@ -1655,9 +1661,12 @@ const summaryCounts = computed(() =>
 const previewInvoiceTotal = computed(() =>
   bulkInvoice.rows.reduce((sum, r) => sum + (Number(r.nominal) || 0), 0)
 )
-const extractError = (err: any, fallback: string) =>
-  err?.data?.message || err?.data?.error || err?.message || fallback
-
+const extractError = (err: any, fallback: string) => {
+  const data = err?.data || err?.response?._data
+  const base = data?.message || data?.error || err?.message || fallback
+  const details = Array.isArray(data?.errors) ? data.errors.slice(0, 5).join(' | ') : ''
+  return details ? `${base} (${details})` : base
+}
 const formatRupiah = (val: any, showZero = false) => {
   if (val === null || val === undefined || val === '') return '-'
   const num = Number(val)
@@ -1927,7 +1936,7 @@ const sendToInbox = async (id: string) => {
 
 const downloadTemplateCSV = () => {
   const csv = [
-    'cust_cd,cust_nm,no_invoice,invoice_date,due_date,no_bpb,no_faktur_pajak,nominal,note',
+    'cust_cd,cust_nm,no_invoice,invoice_date,due_date,no_bpb_lpb,no_faktur_pajak,nominal,note',
     'C001,"Toko Maju, PT",INV-2026-0001,2026-12-18,2027-01-17,BPB-01,010.001-26.00000001,1500000,Cek fisik'
   ].join('\n')
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
@@ -1940,6 +1949,10 @@ const downloadTemplateCSV = () => {
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
 }
+
+const MAX_CSV_BYTES = 2 * 1024 * 1024 // 2 MB
+const MAX_CSV_ROWS = 1000
+const REQUIRED_CSV_FIELDS = ['cust_cd', 'no_invoice'] as const
 
 const splitCsvLine = (line: string, delimiter: string): string[] => {
   const result: string[] = []
@@ -1965,23 +1978,35 @@ const splitCsvLine = (line: string, delimiter: string): string[] => {
   return result
 }
 
-const parseNumeric = (raw: any): number => {
-  let s = String(raw ?? '').trim().replace(/[^\d.,-]/g, '')
-  if (!s) return 0
+const isValidIsoDate = (raw: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false
+  const [y, m, d] = raw.split('-').map(Number)
+  if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31) return false
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
+const parseStrictNominal = (raw: any): { ok: boolean; value: number } => {
+  const original = String(raw ?? '').trim()
+  if (!original) return { ok: false, value: 0 }
+  if (/[a-zA-Z@#$%^&*_=+<>?\\|~`]/.test(original)) return { ok: false, value: 0 }
+
+  let s = original.replace(/rp/gi, '').replace(/\s+/g, '')
   if (s.includes(',') && s.includes('.')) {
-    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
-      s = s.replace(/\./g, '').replace(',', '.')
-    } else {
-      s = s.replace(/,/g, '')
-    }
+    s = s.lastIndexOf(',') > s.lastIndexOf('.')
+      ? s.replace(/\./g, '').replace(',', '.')
+      : s.replace(/,/g, '')
   } else if (s.includes(',') && !s.includes('.')) {
     const parts = s.split(',')
     s = parts.length === 2 && parts[1]!.length <= 2 ? s.replace(',', '.') : s.replace(/,/g, '')
   } else if (s.split('.').length > 2) {
     s = s.replace(/\./g, '')
   }
+
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { ok: false, value: 0 }
   const n = Number(s)
-  return Number.isFinite(n) && n >= 0 ? n : 0
+  if (!Number.isFinite(n) || n <= 0) return { ok: false, value: 0 }
+  return { ok: true, value: n }
 }
 
 const CSV_HEADER_ALIASES: Record<string, string> = {
@@ -2013,45 +2038,99 @@ const CSV_HEADER_ALIASES: Record<string, string> = {
   catatan: 'note'
 }
 
-const parseCSVText = (rawText: string) => {
+const parseCSVText = (rawText: string): {
+  rows: any[]
+  skipped: number
+  errors: string[]
+} => {
   const cleanText = rawText.replace(/^\uFEFF/, '')
   const lines = cleanText.split(/\r\n|\n/).filter((l) => l.trim() !== '')
-  if (!lines.length) return { rows: [], skipped: 0 }
+  if (lines.length < 2) {
+    return {
+      rows: [],
+      skipped: 0,
+      errors: ['File harus memiliki header template dan minimal 1 baris data.']
+    }
+  }
+  if (lines.length - 1 > MAX_CSV_ROWS) {
+    return {
+      rows: [],
+      skipped: 0,
+      errors: [`Maksimal ${MAX_CSV_ROWS} baris faktur per impor.`]
+    }
+  }
 
   const headerLine = lines[0]!
   const delimiter = headerLine.includes('\t')
     ? '\t'
     : (headerLine.split(';').length > headerLine.split(',').length ? ';' : ',')
 
-  const firstCols = splitCsvLine(headerLine, delimiter).map((c) => c.toLowerCase().replace(/\s+/g, '_'))
-  const hasHeader = firstCols.some((c) => Boolean(CSV_HEADER_ALIASES[c]))
-  const startIdx = hasHeader ? 1 : 0
-  const fallbackKeys = ['cust_cd', 'cust_nm', 'no_invoice', 'invoice_date', 'due_date', 'no_bpb', 'no_faktur_pajak', 'nominal', 'note']
+  const rawHeaders = splitCsvLine(headerLine, delimiter).map((c) => c.toLowerCase().replace(/\s+/g, '_'))
+  const mappedHeaders = rawHeaders.map((c) => CSV_HEADER_ALIASES[c] || null)
+
+  const recognizedCount = mappedHeaders.filter(Boolean).length
+  const missingRequired = REQUIRED_CSV_FIELDS.filter((req) => !mappedHeaders.includes(req))
+  const unknownHeaders = rawHeaders.filter((_, idx) => !mappedHeaders[idx])
+
+  const errors: string[] = []
+  if (recognizedCount < 3 || missingRequired.length > 0) {
+    errors.push('Format header tidak sesuai template. Pastikan menggunakan template yang benar.')
+    return { rows: [], skipped: 0, errors }
+  }
+  if (unknownHeaders.length > 0) {
+    errors.push(`Kolom tidak dikenal: ${unknownHeaders.join(', ')}.`)
+    return { rows: [], skipped: 0, errors }
+  }
 
   const rows: any[] = []
+  const seenInvoices = new Set<string>()
   let skipped = 0
 
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-    if (!line) continue
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!
+    const lineNum = i + 1
     const cols = splitCsvLine(line, delimiter)
     const obj: Record<string, any> = {}
 
-    if (hasHeader) {
-      firstCols.forEach((h, idx) => {
-        const mapped = CSV_HEADER_ALIASES[h]
-        if (mapped) obj[mapped] = cols[idx] ?? ''
-      })
-    } else {
-      fallbackKeys.forEach((k, idx) => {
-        obj[k] = cols[idx] ?? ''
-      })
-    }
+    mappedHeaders.forEach((mapped, idx) => {
+      if (mapped) obj[mapped] = cols[idx] ?? ''
+    })
 
     const custCd = String(obj.cust_cd || '').trim()
     const noInvoice = String(obj.no_invoice || '').trim()
+    const invoiceDate = String(obj.invoice_date || '').trim()
+    const dueDate = String(obj.due_date || '').trim()
+    const nominalCheck = parseStrictNominal(obj.nominal)
+
     if (!custCd || !noInvoice) {
       skipped++
+      errors.push(`Baris ${lineNum}: cust_cd atau no_invoice kosong.`)
+      continue
+    }
+
+    const dupKey = `${custCd.toLowerCase()}::${noInvoice.toLowerCase()}`
+    if (seenInvoices.has(dupKey)) {
+      skipped++
+      errors.push(`Baris ${lineNum}: duplikat no_invoice "${noInvoice}" untuk cust "${custCd}".`)
+      continue
+    }
+    seenInvoices.add(dupKey)
+
+    if (!nominalCheck.ok) {
+      skipped++
+      errors.push(`Baris ${lineNum}: nominal "${obj.nominal || ''}" tidak valid.`)
+      continue
+    }
+
+    if (invoiceDate && !isValidIsoDate(invoiceDate)) {
+      skipped++
+      errors.push(`Baris ${lineNum}: invoice_date "${invoiceDate}" harus format YYYY-MM-DD.`)
+      continue
+    }
+
+    if (dueDate && !isValidIsoDate(dueDate)) {
+      skipped++
+      errors.push(`Baris ${lineNum}: due_date "${dueDate}" harus format YYYY-MM-DD.`)
       continue
     }
 
@@ -2059,16 +2138,16 @@ const parseCSVText = (rawText: string) => {
       cust_cd: custCd,
       cust_nm: String(obj.cust_nm || '').trim(),
       no_invoice: noInvoice,
-      invoice_date: String(obj.invoice_date || '').trim() || null,
-      due_date: String(obj.due_date || '').trim() || null,
+      invoice_date: invoiceDate || null,
+      due_date: dueDate || null,
       no_bpb: String(obj.no_bpb || '').trim() || null,
       no_faktur_pajak: String(obj.no_faktur_pajak || '').trim() || null,
-      nominal: parseNumeric(obj.nominal),
+      nominal: nominalCheck.value,
       note: String(obj.note || '').trim() || null
     })
   }
 
-  return { rows, skipped }
+  return { rows, skipped, errors }
 }
 
 const handleCSVFile = (fileInput: any) => {
@@ -2078,23 +2157,47 @@ const handleCSVFile = (fileInput: any) => {
   bulkInvoice.skipped = 0
   if (!file) return
 
+  const fileName = String(file.name || '').toLowerCase()
+  if (!/\.(csv|tsv|txt)$/.test(fileName)) {
+    bulkInvoice.error = 'Ekstensi file harus .csv, .tsv, atau .txt sesuai template.'
+    bulkInvoice.file = null
+    return
+  }
+
+  if (typeof file.size === 'number' && file.size > MAX_CSV_BYTES) {
+    bulkInvoice.error = 'Ukuran file melebihi batas maksimal 2 MB.'
+    bulkInvoice.file = null
+    return
+  }
+
   const reader = new FileReader()
   reader.onerror = () => {
     bulkInvoice.error = 'File gagal dibaca. Pastikan file berformat CSV/TSV yang valid.'
   }
   reader.onload = (e) => {
-    const { rows, skipped } = parseCSVText(String(e.target?.result || ''))
+    const raw = String(e.target?.result || '')
+    if (raw.includes('\0') || /^\s*<!doctype html|^\s*<html|^\s*\{/i.test(raw)) {
+      bulkInvoice.error = 'Konten file bukan CSV valid (terdeteksi HTML/JSON/biner).'
+      bulkInvoice.rows = []
+      return
+    }
+
+    const { rows, skipped, errors } = parseCSVText(raw)
+    if (errors.length > 0) {
+      bulkInvoice.error = errors.slice(0, 5).join(' | ')
+      bulkInvoice.rows = []
+      bulkInvoice.skipped = skipped
+      return
+    }
+
     bulkInvoice.rows = rows
     bulkInvoice.skipped = skipped
-    if (!rows.length) {
-      bulkInvoice.error = 'Tidak ada baris faktur valid ditemukan. Pastikan kolom cust_cd dan no_invoice terisi.'
-    }
   }
   reader.readAsText(file)
 }
 
 const submitBulkInvoices = async () => {
-  if (!activeReceipt.value || !bulkInvoice.rows.length) return
+  if (!activeReceipt.value || !bulkInvoice.rows.length || bulkInvoice.error) return
   bulkInvoice.loading = true
   try {
     await $api(`/receipts/${activeReceipt.value.id}/invoices/bulk`, {
@@ -2301,10 +2404,10 @@ const printDoc = async () => {
   const rowsForPrint = isInvoice ? detailInvoices.value : detailItems.value
 
   const tableHtml = isInvoice
-    ? `<table><thead><tr><th>#</th><th>Tgl. Invoice</th><th>Customer</th><th>No. Invoice</th><th>Jatuh Tempo</th><th>No. BPB</th><th>Faktur Pajak</th><th class="num">Nominal</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((inv, i) => `<tr><td>${inv.line_no ?? i + 1}</td><td>${escapeHtml(formatShortDate(inv.invoice_date || inv.tanggal))}</td><td>${escapeHtml(`${inv.cust_cd || ''} - ${inv.cust_nm || ''}`)}</td><td>${escapeHtml(inv.no_invoice || '-')}</td><td>${escapeHtml(formatShortDate(inv.due_date))}</td><td>${escapeHtml(inv.no_bpb || '-')}</td><td>${escapeHtml(inv.no_faktur_pajak || '-')}</td><td class="num">${escapeHtml(formatRupiah(inv.nominal, true))}</td><td>${escapeHtml(inv.note || '-')}</td><td>${escapeHtml(lineStatusLabel(inv.status))}</td></tr>`).join('')}</tbody></table>`
-    : `<table><thead><tr><th>#</th><th>Nama Barang</th><th>Merk / Tipe</th><th>Seri / Aset</th><th class="num">Jumlah</th><th>Kondisi</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((it, i) => `<tr><td>${it.line_no ?? i + 1}</td><td>${escapeHtml(it.item_name || '-')}</td><td>${escapeHtml(it.brand_model || '-')}</td><td>${escapeHtml([it.serial_number, it.asset_tag].filter(Boolean).join(' / ') || '-')}</td><td class="num">${escapeHtml(`${it.qty ?? 0} ${it.unit || 'UNIT'}`)}</td><td>${escapeHtml(conditionLabel(it.item_condition))}</td><td>${escapeHtml(it.note || '-')}</td><td>${escapeHtml(lineStatusLabel(it.status))}</td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>#</th><th>Tgl. Invoice</th><th>Cust Code</th><th>Customer</th><th>No. Invoice</th><th>Jatuh Tempo</th><th>No. BPB / LPB</th><th>Faktur Pajak</th><th class="num">Nominal</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((inv, i) => `<tr><td class="num">${inv.line_no ?? i + 1}</td><td class="nowrap">${escapeHtml(formatShortDate(inv.invoice_date || inv.tanggal))}</td><td class="mono nowrap">${escapeHtml(inv.cust_cd || '-')}</td><td>${escapeHtml(inv.cust_nm || '-')}</td><td class="nowrap"><strong>${escapeHtml(inv.no_invoice || '-')}</strong></td><td class="nowrap">${escapeHtml(formatShortDate(inv.due_date))}</td><td class="nowrap">${escapeHtml(inv.no_bpb_lpb || '-')}</td><td class="mono nowrap">${escapeHtml(inv.no_faktur_pajak || '-')}</td><td class="num nowrap">${escapeHtml(formatRupiah(inv.nominal, true))}</td><td>${escapeHtml(inv.note || '-')}</td><td class="nowrap">${escapeHtml(lineStatusLabel(inv.status))}</td></tr>`).join('')}</tbody></table>`
+    : `<table><thead><tr><th>#</th><th>Nama Barang</th><th>Merk / Tipe</th><th>Seri / Aset</th><th class="num">Jumlah</th><th>Kondisi</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((it, i) => `<tr><td class="num">${it.line_no ?? i + 1}</td><td><strong>${escapeHtml(it.item_name || '-')}</strong></td><td>${escapeHtml(it.brand_model || '-')}</td><td class="mono">${escapeHtml([it.serial_number, it.asset_tag].filter(Boolean).join(' / ') || '-')}</td><td class="num nowrap">${escapeHtml(`${it.qty ?? 0} ${it.unit || 'UNIT'}`)}</td><td class="nowrap">${escapeHtml(conditionLabel(it.item_condition))}</td><td>${escapeHtml(it.note || '-')}</td><td class="nowrap">${escapeHtml(lineStatusLabel(it.status))}</td></tr>`).join('')}</tbody></table>`
 
-  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(r.receipt_number || 'BAST')}</title><style>@page{size:A4 landscape;margin:10mm;}*{box-sizing:border-box;}body{margin:0;font-family:Inter,system-ui,sans-serif;color:#0f172a;font-size:9pt;}.header{display:table;width:100%;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;}.header-left{display:table-cell;}.header-right{display:table-cell;text-align:right;font-size:8.5pt;}h2{margin:2px 0;font-size:12pt;}.parties{display:table;width:100%;font-size:8.5pt;margin-bottom:6px;}.parties>div{display:table-cell;}.parties>div:nth-child(2){text-align:center;}.parties>div:nth-child(3){text-align:right;}table{width:100%;border-collapse:collapse;font-size:8pt;margin-bottom:12px;}th,td{border:1px solid #94a3b8;padding:3px 5px;text-align:left;}th{background:#f1f5f9;}td.num,th.num{text-align:right;}.footer-wrap{break-inside:avoid;}.footer-table{width:100%;border:1px solid #cbd5e1;border-collapse:collapse;}.footer-table td{padding:10px 12px;vertical-align:top;}.sign-cell{width:31%;text-align:center;border-left:1px solid #e2e8f0;}.sig-img{height:56px;display:block;margin:4px auto;}.sig-space{height:56px;}.sig-name{border-top:1px solid #0f172a;padding-top:4px;font-weight:700;display:inline-block;min-width:170px;}</style></head><body><div class="header"><div class="header-left"><div style="font-weight:700;color:#334155">${escapeHtml(r.receipt_number)}</div><h2>BERITA ACARA SERAH TERIMA (${escapeHtml(typeLabel)})</h2><div>Stock Point: <strong>${escapeHtml([r.kode_spoint, r.nama_spoint_snapshot].filter(Boolean).join(' - ') || '-')}</strong> | Status: <strong>${escapeHtml(statusLabel(r.status))}</strong></div></div><div class="header-right"><div>Baris: <strong>${rowsForPrint.length}</strong></div><div>Total: <strong>${escapeHtml(formatRupiah(r.total_amount, isInvoice))}</strong></div></div></div><div class="parties"><div>Pengirim: <strong>${escapeHtml(r.sender_name || r.sender_user_id || '-')}</strong></div><div>Penerima: <strong>${escapeHtml(receiverAccountLabel(r))}</strong></div><div>Cetak: <strong>${escapeHtml(printedAt)}</strong></div></div>${tableHtml}<div class="footer-wrap"><table class="footer-table"><tr><td style="width:38%"><strong>Verifikasi</strong><br/>Kode: <strong>${escapeHtml(r.verification_code || '-')}</strong><br/>Waktu: <strong>${escapeHtml(formatDateTime(r.signed_at))}</strong>${r.note ? `<br/>Catatan: ${escapeHtml(r.note)}` : ''}</td><td class="sign-cell"><strong>Pengirim</strong><div class="sig-space"></div><div class="sig-name">${escapeHtml(r.sender_name || r.sender_user_id || '________')}</div></td><td class="sign-cell"><strong>Penerima</strong>${sigUrl ? `<img class="sig-img" src="${escapeHtml(sigUrl)}"/>` : '<div class="sig-space"></div>'}<div class="sig-name">${escapeHtml(receiverAccountLabel(r))}</div></td></tr></table></div></body></html>`
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(r.receipt_number || 'BAST')}</title><style>@page{size:A4 landscape;margin:10mm;}*{box-sizing:border-box;}body{margin:0;font-family:Inter,system-ui,sans-serif;color:#0f172a;font-size:9pt;}.header{display:table;width:100%;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;}.header-left{display:table-cell;}.header-right{display:table-cell;text-align:right;font-size:8.5pt;}h2{margin:2px 0;font-size:12pt;}.parties{display:table;width:100%;font-size:8.5pt;margin-bottom:6px;}.parties>div{display:table-cell;}.parties>div:nth-child(2){text-align:center;}.parties>div:nth-child(3){text-align:right;}table{width:100%;border-collapse:collapse;font-size:8pt;margin-bottom:12px;}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top;}th{background:#f8fafc;color:#334155;font-weight:700;}tbody tr:nth-child(even) td{background:#fcfcfd;}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;}td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:7.6pt;}td.nowrap{white-space:nowrap;}.footer-wrap{break-inside:avoid;}.footer-table{width:100%;border:1px solid #cbd5e1;border-collapse:collapse;}.footer-table td{padding:10px 12px;vertical-align:top;}.sign-cell{width:31%;text-align:center;border-left:1px solid #e2e8f0;}.sig-img{height:56px;display:block;margin:4px auto;}.sig-space{height:56px;}.sig-name{border-top:1px solid #0f172a;padding-top:4px;font-weight:700;display:inline-block;min-width:170px;}</style></head><body><div class="header"><div class="header-left"><div style="font-weight:700;color:#334155">${escapeHtml(r.receipt_number)}</div><h2>BERITA ACARA SERAH TERIMA (${escapeHtml(typeLabel)})</h2><div>Stock Point: <strong>${escapeHtml([r.kode_spoint, r.nama_spoint_snapshot].filter(Boolean).join(' - ') || '-')}</strong> | Status: <strong>${escapeHtml(statusLabel(r.status))}</strong></div></div><div class="header-right"><div>Baris: <strong>${rowsForPrint.length}</strong></div><div>Total: <strong>${escapeHtml(formatRupiah(r.total_amount, isInvoice))}</strong></div></div></div><div class="parties"><div>Pengirim: <strong>${escapeHtml(r.sender_name || r.sender_user_id || '-')}</strong></div><div>Penerima: <strong>${escapeHtml(receiverAccountLabel(r))}</strong></div><div>Cetak: <strong>${escapeHtml(printedAt)}</strong></div></div>${tableHtml}<div class="footer-wrap"><table class="footer-table"><tr><td style="width:38%"><strong>Verifikasi</strong><br/>Kode: <strong>${escapeHtml(r.verification_code || '-')}</strong><br/>Waktu: <strong>${escapeHtml(formatDateTime(r.signed_at))}</strong>${r.note ? `<br/>Catatan: ${escapeHtml(r.note)}` : ''}</td><td class="sign-cell"><strong>Pengirim</strong><div class="sig-space"></div><div class="sig-name">${escapeHtml(r.sender_name || r.sender_user_id || '________')}</div></td><td class="sign-cell"><strong>Penerima</strong>${sigUrl ? `<img class="sig-img" src="${escapeHtml(sigUrl)}"/>` : '<div class="sig-space"></div>'}<div class="sig-name">${escapeHtml(receiverAccountLabel(r))}</div></td></tr></table></div></body></html>`
 
   const iframe = document.createElement('iframe')
   iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;'
@@ -2358,7 +2461,7 @@ onMounted(async () => {
   --rc-error: #dc2626;
   --rc-error-soft: #fef2f2;
 
-  max-width: 1240px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 4px 0 40px;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -2373,6 +2476,20 @@ onMounted(async () => {
 .rc-nowrap { white-space: nowrap; }
 .rc-mono-sm { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--rc-text-body); }
 .rc-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rc-code-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
 
 /* COMPACT HEADER */
 .rc-header {
@@ -2509,7 +2626,7 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   padding: 8px 18px 10px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--rc-border);
   background: var(--rc-surface-muted);
 }
 
@@ -2575,6 +2692,7 @@ onMounted(async () => {
   color: var(--rc-text-body);
 }
 
+/* MAIN DATA TABLE */
 .rc-data-table :deep(thead th) {
   background: var(--rc-surface-muted) !important;
   color: #475569 !important;
@@ -2583,6 +2701,18 @@ onMounted(async () => {
   text-transform: uppercase;
   letter-spacing: 0.45px;
   white-space: nowrap;
+  border-bottom: 1.5px solid var(--rc-border-strong) !important;
+  padding-top: 11px !important;
+  padding-bottom: 11px !important;
+}
+
+.rc-data-table :deep(tbody td) {
+  border-bottom: 1px solid #eef2f6 !important;
+  vertical-align: middle;
+}
+
+.rc-data-table :deep(tbody tr:nth-child(even) td) {
+  background: #fcfdfe;
 }
 
 .rc-data-table :deep(tbody tr) {
@@ -2591,10 +2721,47 @@ onMounted(async () => {
 }
 
 .rc-data-table :deep(tbody tr:hover td) {
-  background: #f8fafc !important;
+  background: #f1f5ff !important;
 }
 
-.rc-doc-cell { padding: 10px 0; max-width: 280px; }
+/* SHARED GRID TABLE (PREVIEW + DETAIL) */
+.rc-grid-table :deep(thead th) {
+  background: var(--rc-surface-muted) !important;
+  color: #334155 !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  white-space: nowrap;
+  border-bottom: 1.5px solid var(--rc-border-strong) !important;
+  border-right: 1px solid #e2e8f0;
+  padding: 9px 11px !important;
+}
+
+.rc-grid-table :deep(thead th:last-child) {
+  border-right: 0;
+}
+
+.rc-grid-table :deep(tbody td) {
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #f1f5f9;
+  padding: 8px 11px !important;
+  vertical-align: middle;
+}
+
+.rc-grid-table :deep(tbody td:last-child) {
+  border-right: 0;
+}
+
+.rc-grid-table :deep(tbody tr:nth-child(even) td) {
+  background: #fafbfd;
+}
+
+.rc-grid-table :deep(tbody tr:hover td) {
+  background: #f5f7ff !important;
+}
+
+.rc-doc-cell { padding: 8px 0; max-width: 280px; }
 .rc-doc-number {
   font-size: 13.5px;
   font-weight: 700;
@@ -2912,7 +3079,7 @@ onMounted(async () => {
 }
 .rc-preview-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 .rc-preview-stats { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--rc-text-body); }
-.rc-inner-table-wrap { border: 1px solid var(--rc-border); border-radius: 10px; overflow: hidden; background: var(--rc-surface); }
+.rc-inner-table-wrap { border: 1px solid var(--rc-border-strong); border-radius: 10px; overflow: hidden; background: var(--rc-surface); }
 .rc-preview-more {
   padding: 6px 12px;
   font-size: 11.5px;
@@ -2923,16 +3090,13 @@ onMounted(async () => {
 }
 
 .rc-detail-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
-.rc-detail-table-wrap { max-height: 44vh; overflow: auto; border: 1px solid var(--rc-border); border-radius: 12px; background: var(--rc-surface); }
-.rc-detail-table-wrap :deep(thead th) {
-  background: var(--rc-surface-muted) !important;
-  color: #475569 !important;
-  font-size: 11px !important;
-  font-weight: 700 !important;
-  text-transform: uppercase;
-  white-space: nowrap;
+.rc-detail-table-wrap {
+  max-height: 44vh;
+  overflow: auto;
+  border: 1px solid var(--rc-border-strong);
+  border-radius: 12px;
+  background: var(--rc-surface);
 }
-.rc-cell-sub { font-size: 11px; color: var(--rc-text-muted); }
 .rc-row-match td { background: var(--rc-primary-soft) !important; }
 
 .rc-note-box {
