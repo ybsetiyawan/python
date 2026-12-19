@@ -1242,12 +1242,13 @@ interface UserLocationInfo {
 
 const { $api } = useNuxtApp()
 const config = useRuntimeConfig()
-const apiBaseRaw = String((config.public as any)?.apiBase || 'http://localhost:8090')
+const apiBaseRaw = String((config.public as any)?.apiBase || '')
 const apiOrigin = apiBaseRaw.replace(/\/api\/?$/, '')
 
 const resolveAssetUrl = (assetPath?: string | null) => {
   if (!assetPath) return ''
   if (/^(https?:\/\/|data:|blob:)/i.test(assetPath)) return assetPath
+  if (!apiOrigin) return assetPath.startsWith('/') ? assetPath : `/${assetPath}`
   return `${apiOrigin}${assetPath.startsWith('/') ? assetPath : `/${assetPath}`}`
 }
 
@@ -2713,18 +2714,34 @@ onMounted(async () => {
   color: var(--rc-text-body);
 }
 
-/* MAIN DATA TABLE */
+/* MAIN DATA TABLE (HEADER LEBIH TEGAS & RAPI) */
 .rc-data-table :deep(thead th) {
-  background: var(--rc-surface-muted) !important;
-  color: #475569 !important;
+  background: linear-gradient(180deg, #f8faff 0%, #eef2ff 100%) !important;
+  color: #1e293b !important;
   font-size: 11px !important;
-  font-weight: 700 !important;
+  font-weight: 800 !important;
   text-transform: uppercase;
-  letter-spacing: 0.45px;
+  letter-spacing: 0.55px;
   white-space: nowrap;
-  border-bottom: 1.5px solid var(--rc-border-strong) !important;
-  padding-top: 11px !important;
-  padding-bottom: 11px !important;
+  border-bottom: 2px solid #c7d2fe !important;
+  border-right: 1px solid #e2e8f0;
+  padding-top: 12px !important;
+  padding-bottom: 12px !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rc-data-table :deep(thead th:last-child) {
+  border-right: 0;
+}
+
+.rc-data-table :deep(thead th:hover) {
+  background: #e0e7ff !important;
+  color: #283593 !important;
+}
+
+.rc-data-table :deep(thead th .v-data-table-header__sort-icon) {
+  color: #3949ab !important;
+  opacity: 0.75;
 }
 
 .rc-data-table :deep(tbody td) {
@@ -2747,14 +2764,14 @@ onMounted(async () => {
 
 /* SHARED GRID TABLE (PREVIEW + DETAIL) */
 .rc-grid-table :deep(thead th) {
-  background: var(--rc-surface-muted) !important;
-  color: #334155 !important;
+  background: linear-gradient(180deg, #f8faff 0%, #eef2ff 100%) !important;
+  color: #1e293b !important;
   font-size: 10.5px !important;
-  font-weight: 700 !important;
+  font-weight: 800 !important;
   text-transform: uppercase;
-  letter-spacing: 0.45px;
+  letter-spacing: 0.5px;
   white-space: nowrap;
-  border-bottom: 1.5px solid var(--rc-border-strong) !important;
+  border-bottom: 2px solid #c7d2fe !important;
   border-right: 1px solid #e2e8f0;
   padding: 9px 11px !important;
 }
