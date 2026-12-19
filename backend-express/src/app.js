@@ -27,8 +27,8 @@ const isOriginAllowed = (origin) => {
 const io = new Server(server, {
   cors: {
     origin: allowAllOrigins ? "*" : allowedOrigins,
-    credentials: !allowAllOrigins
-  }
+    credentials: !allowAllOrigins,
+  },
 });
 
 const formRoutes = require("./routes/formRoutes");
@@ -56,7 +56,7 @@ const corsOptions = {
   },
   credentials: !allowAllOrigins,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
 };
 
 app.use(cors(corsOptions));
@@ -69,7 +69,10 @@ app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 // =========================================================================
 // STATIC FILES (Dua lokasi terpisah agar OCR & Form tidak saling ganggu)
 // =========================================================================
-app.use("/uploads", express.static(path.join(__dirname, "..", "public", "uploads")));
+app.use(
+  "/uploads",
+  express.static(path.join(__dirname, "..", "public", "uploads")),
+);
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
 
 // =========================================================================
@@ -117,14 +120,17 @@ io.on("connection", (socket) => {
     activeRowLocks[spreadsheetId][rowIndex] = {
       userId: user.id,
       userName: user.name,
-      socketId: socket.id
+      socketId: socket.id,
     };
 
     io.to(spreadsheetId).emit("sync_locks", activeRowLocks[spreadsheetId]);
   });
 
   socket.on("unlock_row", ({ spreadsheetId, rowIndex }) => {
-    if (activeRowLocks[spreadsheetId] && activeRowLocks[spreadsheetId][rowIndex]) {
+    if (
+      activeRowLocks[spreadsheetId] &&
+      activeRowLocks[spreadsheetId][rowIndex]
+    ) {
       if (activeRowLocks[spreadsheetId][rowIndex].socketId === socket.id) {
         delete activeRowLocks[spreadsheetId][rowIndex];
         io.to(spreadsheetId).emit("sync_locks", activeRowLocks[spreadsheetId]);
@@ -145,7 +151,10 @@ io.on("connection", (socket) => {
         delete activeRowLocks[spreadsheetId];
       }
       if (updated) {
-        io.to(spreadsheetId).emit("sync_locks", activeRowLocks[spreadsheetId] || {});
+        io.to(spreadsheetId).emit(
+          "sync_locks",
+          activeRowLocks[spreadsheetId] || {},
+        );
       }
     }
     console.log("Client terputus:", socket.id);
@@ -166,7 +175,10 @@ io.on("connection", (socket) => {
 app.use((err, req, res, next) => {
   const origin = req.headers.origin;
   if (origin && isOriginAllowed(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", allowAllOrigins ? "*" : origin);
+    res.setHeader(
+      "Access-Control-Allow-Origin",
+      allowAllOrigins ? "*" : origin,
+    );
     res.setHeader("Vary", "Origin");
     if (!allowAllOrigins) {
       res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -177,7 +189,7 @@ app.use((err, req, res, next) => {
     return res.status(413).json({
       success: false,
       code: "PAYLOAD_TOO_LARGE",
-      message: "Ukuran data JSON melebihi batas server (maks. 15 MB)."
+      message: "Ukuran data JSON melebihi batas server (maks. 15 MB).",
     });
   }
 
@@ -185,7 +197,7 @@ app.use((err, req, res, next) => {
     return res.status(400).json({
       success: false,
       code: "INVALID_JSON",
-      message: "Format JSON tidak valid."
+      message: "Format JSON tidak valid.",
     });
   }
 
@@ -193,7 +205,7 @@ app.use((err, req, res, next) => {
   return res.status(status).json({
     success: false,
     code: err?.code || "INTERNAL_SERVER_ERROR",
-    message: err?.message || "Terjadi kesalahan pada server."
+    message: err?.message || "Terjadi kesalahan pada server.",
   });
 });
 
