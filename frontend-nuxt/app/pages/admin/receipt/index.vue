@@ -1,11 +1,11 @@
 <template>
-  <div class="rc-page">
+  <div class="rc-page" :class="{ 'is-blurred': anyDialogOpen }">
     <!-- COMPACT TOP HEADER -->
     <header class="rc-header rc-anim">
       <div class="rc-header__identity">
         <div class="rc-header__copy">
           <h1>Tanda Terima Digital</h1>
-          <p>Faktur, Tagihan, serah terima barang &amp; perangkat internal ke cabang.</p>
+          <p>Faktur, Tagihan, serah terima barang &amp; perangkat internal antar departemen di cabang Surabaya</p>
         </div>
       </div>
 
@@ -336,7 +336,7 @@
     </v-card>
 
     <!-- DIALOG BUAT TANDA TERIMA BARU -->
-    <v-dialog v-model="createDialog.show" max-width="620" persistent>
+    <v-dialog v-model="createDialog.show" max-width="620" persistent content-class="rc-dialog-content" class="rc-dialog-blur">
       <v-card class="rc-modal-card elevation-8 bg-white">
         <div class="rc-modal-head">
           <div class="d-flex align-center" style="gap: 12px;">
@@ -423,15 +423,16 @@
             </v-col>
 
             <v-col cols="12" class="mb-2">
-              <label class="rc-field-label">Catatan Pengirim</label>
+              <label class="rc-field-label">Catatan Pengirim (Wajib) *</label>
               <v-textarea
                 v-model="form.note"
                 rows="2"
-                placeholder="Tambahkan keterangan atau instruksi pengecekan untuk penerima (opsional)..."
+                placeholder="Tambahkan keterangan atau instruksi pengecekan untuk penerima..."
                 variant="outlined"
                 density="comfortable"
                 auto-grow
-                hide-details
+                hide-details="auto"
+                :rules="[(v: any) => Boolean(String(v || '').trim()) || 'Catatan tidak boleh kosong']"
               />
             </v-col>
           </v-row>
@@ -461,7 +462,14 @@
     </v-dialog>
 
     <!-- DIALOG DETAIL DOKUMEN -->
-    <v-dialog v-model="detailDialog.show" max-width="1220" scrollable>
+    <v-dialog
+      v-model="detailDialog.show"
+      max-width="1560"
+      width="96vw"
+      scrollable
+      content-class="rc-dialog-content"
+      class="rc-dialog-blur"
+    >
       <v-card class="rc-detail-card elevation-8 bg-white">
         <div v-if="detailDialog.loading" class="pa-8 text-center">
           <v-progress-circular indeterminate color="indigo-darken-2" size="36" width="3" class="mb-3" />
@@ -1158,7 +1166,7 @@
     </v-dialog>
 
     <!-- DIALOG VOID -->
-    <v-dialog v-model="voidDialog.show" max-width="440" persistent>
+    <v-dialog v-model="voidDialog.show" max-width="440" persistent content-class="rc-dialog-content" class="rc-dialog-blur">
       <v-card class="rc-modal-card elevation-8 bg-white pa-5">
         <div class="d-flex align-start mb-3" style="gap: 12px;">
           <div class="rc-modal-icon rc-modal-icon--error">
@@ -1248,13 +1256,13 @@ const receiptTypeOptions = [
     title: 'Faktur',
     value: 'INVOICE',
     icon: 'mdi-receipt-text-outline',
-    description: 'Penyerahan dokumen tagihan/faktur dengan impor CSV massal.'
+    description: 'Penyerahan dokumen tagihan / faktur dengan impor CSV massal.'
   },
   {
     title: 'Serah Terima',
     value: 'HANDOVER',
     icon: 'mdi-swap-horizontal-bold',
-    description: 'Penyerahan, mutasi, atau pengalihan tanggung jawab barang/perangkat.'
+    description: 'Penyerahan, Pengiriman, Tanda terima atau pengalihan tanggung jawab barang / perangkat.'
   }
 ]
 const receiptTypeFilterOptions = [
@@ -1483,6 +1491,12 @@ const syncFormWithSenderLocation = () => {
 }
 
 const detailDialog = reactive({ show: false, loading: false })
+const voidDialog = reactive({ show: false, item: null as any, reason: '', loading: false })
+
+const anyDialogOpen = computed(
+  () => createDialog.show || detailDialog.show || voidDialog.show
+)
+
 const detailTab = ref<'lines' | 'logs'>('lines')
 const activeReceipt = ref<any>(null)
 const detailInvoices = ref<any[]>([])
@@ -1588,7 +1602,6 @@ const pendingItems = ref<any[]>([])
 const itemSaving = ref(false)
 const bulkInvoice = reactive({ file: null as any, rows: [] as any[], skipped: 0, error: '', loading: false })
 const confirmDialog = reactive({ note: '', loading: false, savingProgress: false })
-const voidDialog = reactive({ show: false, item: null as any, reason: '', loading: false })
 const sigCanvas = ref<HTMLCanvasElement | null>(null)
 const hasDrawnSignature = ref(false)
 let drawing = false
@@ -1817,6 +1830,7 @@ const submitCreate = async () => {
   const validation = await createFormRef.value?.validate?.()
   if (validation && !validation.valid) return
   if (!form.receiver_user_id) return showToast('Akun penerima wajib dipilih', 'error')
+  if (!String(form.note || '').trim()) return showToast('Catatan pengirim wajib diisi', 'error')
 
   syncFormWithSenderLocation()
   if (!resolvedSenderLocation.value) {
@@ -1950,7 +1964,7 @@ const downloadTemplateCSV = () => {
   URL.revokeObjectURL(url)
 }
 
-const MAX_CSV_BYTES = 2 * 1024 * 1024 // 2 MB
+const MAX_CSV_BYTES = 2 * 1024 * 1024
 const MAX_CSV_ROWS = 1000
 const REQUIRED_CSV_FIELDS = ['cust_cd', 'no_invoice'] as const
 
@@ -2466,6 +2480,13 @@ onMounted(async () => {
   padding: 4px 0 40px;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   color: var(--rc-text-body);
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+
+.rc-page.is-blurred {
+  filter: blur(5px) saturate(0.92);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* UTILITIES */
@@ -3245,5 +3266,13 @@ onMounted(async () => {
   .rc-canvas-wrap { width: 100%; }
   .rc-sign-btns { justify-content: stretch; }
   .rc-sign-btns :deep(.v-btn) { flex: 1 1 auto; }
+}
+</style>
+
+<style>
+.v-overlay-container .v-overlay--active .v-overlay__scrim {
+  backdrop-filter: blur(6px) saturate(110%) !important;
+  -webkit-backdrop-filter: blur(6px) saturate(110%) !important;
+  background: rgba(15, 23, 42, 0.35) !important;
 }
 </style>
