@@ -11,6 +11,7 @@ export function useAuth() {
   const logout = () => {
     if (typeof window !== "undefined") {
       localStorage.removeItem("admin_token");
+      localStorage.removeItem("user_data");
       window.location.href = "/login";
     }
   };
