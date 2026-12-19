@@ -75,9 +75,21 @@ router.post("/login", async (req, res) => {
     const { email, password } = req.body;
 
     const user = await pool.query(
-      "SELECT * FROM users WHERE email = $1",
-      [email]
-    );
+  `SELECT
+     u.id,
+     u.name,
+     u.email,
+     u.password,
+     u.stock_point_id,
+     sp.kode_spoint,
+     sp.nama_spoint,
+     sp.nama_cab,
+     sp.area
+   FROM users u
+   LEFT JOIN stock_points sp ON sp.id = u.stock_point_id
+   WHERE u.email = $1`,
+  [email]
+);
 
     if (user.rows.length === 0) {
       return res.status(400).json({ error: "Email tidak ditemukan" });
@@ -101,16 +113,32 @@ router.post("/login", async (req, res) => {
       JWT_SECRET,
       { expiresIn: "5h" }
     );
+const u = user.rows[0];
 
-    return res.json({
-      message: "Login berhasil",
-      token,
-      user: {
-        id: user.rows[0].id,
-        name: user.rows[0].name,
-        email: user.rows[0].email
-      }
-    });
+return res.json({
+  message: "Login berhasil",
+  token,
+  user: {
+    id: u.id,
+    username: u.username,
+    name: u.name,
+    email: u.email,
+    stock_point_id: u.stock_point_id,
+    kode_spoint: u.kode_spoint,
+    nama_spoint: u.nama_spoint,
+    nama_cab: u.nama_cab,
+    area: u.area,
+    stock_point: u.stock_point_id
+      ? {
+          id: u.stock_point_id,
+          kode_spoint: u.kode_spoint,
+          nama_spoint: u.nama_spoint,
+          nama_cab: u.nama_cab,
+          area: u.area
+        }
+      : null
+  }
+});
 
   } catch (err) {
     return res.status(500).json({ error: err.message });

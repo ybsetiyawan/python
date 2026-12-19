@@ -1,13 +1,12 @@
 <template>
   <div class="user-management-page">
-    
     <!-- TOP HEADER -->
     <div class="page-header slide-up">
       <div class="header-info">
         <h1>Manajemen Pengguna Sistem</h1>
         <p>Kelola data akun karyawan, tambah user baru, import massal via CSV, perbarui informasi, reset password, dan hapus akses.</p>
       </div>
-      
+
       <!-- Tombol Aksi Header -->
       <div class="header-actions-group">
         <v-btn
@@ -65,12 +64,12 @@
             <v-text-field
               v-model="searchQuery"
               prepend-inner-icon="mdi-magnify"
-              label="Cari nama atau email pengguna..."
+              label="Cari nama, email, atau stock point..."
               variant="outlined"
               density="compact"
               hide-details
               clearable
-              style="max-width: 340px;"
+              style="max-width: 360px;"
               class="rounded-lg"
             ></v-text-field>
             <div class="text-caption font-weight-bold text-slate-600">
@@ -80,22 +79,24 @@
         </template>
 
         <!-- Kolom Nama -->
+       <!-- Kolom Nama -->
         <template v-slot:item.name="{ item }">
-          <div class="d-flex align-center py-2">
-            <v-avatar color="indigo-lighten-5" rounded="lg" size="38" class="mr-3 flex-shrink-0">
-              <span class="text-indigo-darken-2 font-weight-bold text-subtitle-2">
-                {{ item.name ? item.name.substring(0, 2).toUpperCase() : 'U' }}
-              </span>
-            </v-avatar>
-            <div>
-              <span class="d-block font-weight-semibold text-slate-900">{{ item.name }}</span>
-            </div>
+          <div class="py-2">
+            <span class="d-block font-weight-semibold text-slate-900">{{ item.name }}</span>
           </div>
         </template>
-
         <!-- Kolom Email -->
         <template v-slot:item.email="{ item }">
           <span class="text-slate-700 font-weight-medium">{{ item.email }}</span>
+        </template>
+
+        <!-- Kolom Stock Point -->
+        <template v-slot:item.stock_point="{ item }">
+          <div v-if="item.kode_spoint || item.nama_spoint || item.nama_cab">
+            <span class="font-weight-bold text-indigo-darken-2 mr-1">{{ item.kode_spoint || '-' }}</span>| 
+            <span class="text-slate-700 text-body-2">{{ item.nama_spoint || item.nama_cab }}</span>
+          </div>
+          <span v-else class="text-slate-400 text-caption">Belum diatur</span>
         </template>
 
         <!-- Kolom Hak Approve BAST -->
@@ -197,6 +198,24 @@
             ></v-text-field>
           </div>
 
+          <v-form ref="userFormRef" @submit.prevent="saveUser">
+  <div class="mb-3">
+    <label class="d-block text-caption font-weight-bold text-slate-700 mb-1">Lokasi</label>
+    <v-autocomplete
+      v-model="form.stock_point_id"
+      :items="stockPoints"
+      item-title="label"
+      item-value="id"
+      placeholder="Pilih Lokasi"
+      variant="outlined"
+      density="comfortable"
+      clearable
+      hide-details="auto"
+      :rules="[(v: any) => (v !== null && v !== undefined && v !== '') || 'Lokasi wajib dipilih']"
+    ></v-autocomplete>
+  </div>
+</v-form>
+
           <v-card variant="outlined" class="rounded-xl pa-3 mb-3 bg-slate-50">
             <v-switch
               v-model="form.can_approve_receipt"
@@ -240,7 +259,7 @@
           <v-btn icon="mdi-close" variant="text" size="small" @click="bulkDialog.show = false"></v-btn>
         </div>
         <p class="text-caption text-slate-600 mb-4">
-          Pilih file berformat CSV yang berisi kolom: <code>name</code>, <code>email</code>, dan <code>password</code>.
+          Pilih file berformat CSV yang berisi kolom: <code>name</code>, <code>email</code>, <code>password</code>, dan opsional <code>stock_point_id</code>.
         </p>
 
         <v-file-input
@@ -270,7 +289,7 @@
             :disabled="!bulkDialog.file"
             @click="processUploadCSV"
           >
-            Upload & Proses
+            Upload &amp; Proses
           </v-btn>
         </div>
       </v-card>
@@ -367,7 +386,6 @@
         <span class="font-weight-semibold text-body-2">{{ toast.message }}</span>
       </div>
     </v-snackbar>
-
   </div>
 </template>
 
@@ -375,7 +393,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useNuxtApp } from '#imports'
 
-definePageMeta({ 
+definePageMeta({
   layout: 'admin',
   middleware: ['auth-menu']
 })
@@ -383,6 +401,7 @@ definePageMeta({
 const { $api } = useNuxtApp()
 
 const users = ref<any[]>([])
+const stockPoints = ref<any[]>([])
 const loading = ref(true)
 const saving = ref(false)
 const deleting = ref(false)
@@ -403,11 +422,12 @@ const showToast = (message: string, type: 'success' | 'error' = 'success') => {
 }
 
 const headers = [
-  { title: 'Nama Pengguna', key: 'name' },
-  { title: 'Email', key: 'email' },
-  { title: 'Approve BAST', key: 'can_approve_receipt', width: '150px' },
-  { title: 'Terdaftar', key: 'created_at', width: '160px' },
-  { title: 'Aksi', key: 'actions', align: 'end' as const, sortable: false, width: '140px' }
+  { title: 'Nama Pengguna', key: 'name',  },
+  { title: 'Email', key: 'email', },
+  { title: 'Lokasi', key: 'stock_point', },
+  { title: 'Approve', key: 'can_approve_receipt'},
+  // { title: 'Terdaftar', key: 'created_at', width: '140px' },
+  { title: 'Aksi', key: 'actions', align: 'end' as const, sortable: false, width: '135px' }
 ]
 
 const dialog = reactive({
@@ -420,6 +440,7 @@ const form = reactive({
   name: '',
   email: '',
   password: '',
+  stock_point_id: null as number | null,
   can_approve_receipt: false
 })
 
@@ -442,6 +463,19 @@ const deleteDialog = reactive({
   item: null as any
 })
 
+const fetchStockPoints = async () => {
+  try {
+    const res: any = await $api('/stock-points', { method: 'GET' }).catch(() => null)
+    const raw = res?.data || (Array.isArray(res) ? res : [])
+    stockPoints.value = raw.map((sp: any) => ({
+      id: Number(sp.id),
+      label: [sp.kode_spoint, sp.nama_spoint || sp.nama_cab].filter(Boolean).join(' — ') || `SP #${sp.id}`
+    }))
+  } catch (err) {
+    console.error('Gagal mengambil daftar stock point:', err)
+  }
+}
+
 const fetchUsers = async () => {
   loading.value = true
   try {
@@ -460,13 +494,15 @@ const fetchUsers = async () => {
   }
 }
 
-// Filter pencarian data pengguna
 const filteredUsers = computed(() => {
   if (!searchQuery.value) return users.value
   const q = searchQuery.value.toLowerCase()
-  return users.value.filter(item => 
+  return users.value.filter(item =>
     item.name?.toLowerCase().includes(q) ||
-    item.email?.toLowerCase().includes(q)
+    item.email?.toLowerCase().includes(q) ||
+    item.kode_spoint?.toLowerCase().includes(q) ||
+    item.nama_spoint?.toLowerCase().includes(q) ||
+    item.nama_cab?.toLowerCase().includes(q)
   )
 })
 
@@ -476,6 +512,7 @@ const openAddDialog = () => {
   form.name = ''
   form.email = ''
   form.password = ''
+  form.stock_point_id = null
   form.can_approve_receipt = false
   dialog.show = true
 }
@@ -486,6 +523,7 @@ const openEditDialog = (item: any) => {
   form.name = item.name
   form.email = item.email
   form.password = ''
+  form.stock_point_id = item.stock_point_id ? Number(item.stock_point_id) : null
   form.can_approve_receipt = Boolean(item.can_approve_receipt)
   dialog.show = true
 }
@@ -497,15 +535,27 @@ const openResetPasswordDialog = (item: any) => {
   passwordDialog.show = true
 }
 
+const userFormRef = ref<any>(null)
+
 const saveUser = async () => {
+  // 1. Cek validasi form terlebih dahulu
+  const { valid } = await userFormRef.value?.validate()
+  if (!valid) return
+
   saving.value = true
   try {
+    const stockPointId =
+      form.stock_point_id !== null && form.stock_point_id !== undefined
+        ? Number(form.stock_point_id)
+        : null
+
     if (dialog.isEdit) {
       await $api(`/users/${dialog.editId}`, {
         method: 'PUT',
         body: {
           name: form.name,
           email: form.email,
+          stock_point_id: stockPointId,
           can_approve_receipt: form.can_approve_receipt
         }
       })
@@ -514,7 +564,10 @@ const saveUser = async () => {
       await $api('/users', {
         method: 'POST',
         body: {
-          ...form,
+          name: form.name,
+          email: form.email,
+          password: form.password,
+          stock_point_id: stockPointId,
           can_approve_receipt: form.can_approve_receipt
         }
       })
@@ -532,16 +585,19 @@ const saveUser = async () => {
 }
 
 const downloadTemplateCSV = () => {
-  const csvContent = "name,email,password\nMuhamad Zarkasi,muhamad-zarkasi@sby.indomarco.co.id,indomarco@11\nYayan Bayu,yayan-bayu@sby.indomarco.co.id,indomarco@11";
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'template_user_import.csv';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const csvContent =
+    'name,email,password,stock_point_id\n' +
+    'Muhamad Zarkasi,muhamad-zarkasi@sby.indomarco.co.id,indomarco@11,148\n' +
+    'Yayan Bayu,yayan-bayu@sby.indomarco.co.id,indomarco@11,148'
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'template_user_import.csv'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }
 
 const processUploadCSV = async () => {
@@ -567,10 +623,11 @@ const processUploadCSV = async () => {
       const headerLine = lines[0]
       if (!headerLine) return
 
-      const headers = headerLine.split(',').map(h => h.trim().toLowerCase())
-      const nameIdx = headers.indexOf('name')
-      const emailIdx = headers.indexOf('email')
-      const passwordIdx = headers.indexOf('password')
+      const csvHeaders = headerLine.split(',').map(h => h.trim().toLowerCase())
+      const nameIdx = csvHeaders.indexOf('name')
+      const emailIdx = csvHeaders.indexOf('email')
+      const passwordIdx = csvHeaders.indexOf('password')
+      const stockPointIdx = csvHeaders.indexOf('stock_point_id')
 
       if (nameIdx === -1 || emailIdx === -1 || passwordIdx === -1) {
         showToast('Header CSV harus memiliki kolom: name, email, password', 'error')
@@ -586,10 +643,13 @@ const processUploadCSV = async () => {
 
         const row = currentLine.split(',').map(val => val.trim())
         if (row.length >= 3 && row[nameIdx] && row[emailIdx] && row[passwordIdx]) {
+          const rawSp = stockPointIdx !== -1 ? row[stockPointIdx] : ''
+          const parsedSp = rawSp ? Number(rawSp) : null
           usersArray.push({
             name: row[nameIdx],
             email: row[emailIdx],
-            password: row[passwordIdx]
+            password: row[passwordIdx],
+            stock_point_id: parsedSp && Number.isFinite(parsedSp) ? parsedSp : null
           })
         }
       }
@@ -680,8 +740,8 @@ const formatDate = (dateStr: string) => {
   })
 }
 
-onMounted(() => {
-  fetchUsers()
+onMounted(async () => {
+  await Promise.all([fetchStockPoints(), fetchUsers()])
 })
 </script>
 
@@ -738,8 +798,8 @@ onMounted(() => {
   justify-content: center;
 }
 
-.user-management-page .bg-red-light { 
-  background-color: #ffeeec; 
+.user-management-page .bg-red-light {
+  background-color: #ffeeec;
 }
 
 /* Tabel Styling */
@@ -769,8 +829,8 @@ onMounted(() => {
   animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.delay-1 { 
-  animation-delay: 0.05s; 
+.delay-1 {
+  animation-delay: 0.05s;
 }
 
 @keyframes slideUp {

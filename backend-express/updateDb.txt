@@ -133,6 +133,12 @@ CREATE INDEX idx_receipt_logs_receipt     ON digital_receipt_logs (receipt_id, c
 
 
 
+  ALTER TABLE public.users
+  ADD COLUMN can_approve_receipt boolean NOT NULL DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS idx_users_can_approve_receipt
+  ON public.users (can_approve_receipt)
+  WHERE COALESCE(is_deleted, false) = false;
 
 ALTER TABLE digital_receipt_items
   DROP CONSTRAINT IF EXISTS digital_receipt_items_item_condition_check;
@@ -147,9 +153,92 @@ ALTER TABLE digital_receipt_items
   );
 
 
-
   ALTER TABLE digital_receipt_items
   ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ NULL;
+
+
+
+  ALTER TABLE public.users
+  ADD COLUMN stock_point_id integer;
+
+
+  ALTER TABLE public.users
+  ALTER COLUMN stock_point_id SET NOT NULL,
+  ADD CONSTRAINT fk_users_stock_point
+    FOREIGN KEY (stock_point_id)
+    REFERENCES public.stock_points (id)
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT;
+
+CREATE INDEX idx_users_stock_point_id ON public.users (stock_point_id);
+
+-- Isi semua user yang masih NULL ke cabang IAPSBY (id 148)
+UPDATE public.users
+SET stock_point_id = 148
+WHERE stock_point_id IS NULL;
+
+query update sp lokasi
+
+WITH master_sp (id, nama_spoint) AS (
+  VALUES
+    (5, 'SP CANDI'), (6, 'SP BABAT'), (7, 'SP TUBAN'), (8, 'SP KRIAN'),
+    (9, 'SP SUMENEP'), (10, 'SP GRESIK'), (11, 'SP PORONG'), (12, 'SP SAMPANG'),
+    (13, 'SP RUNGKUT'), (14, 'SP LAMONGAN'), (15, 'SP KREMBANGAN'), (16, 'SP PAMEKASAN'),
+    (17, 'SP BANGKALAN'), (18, 'SP JATIROGO'), (19, 'SP TAMAN'), (20, 'SP PANDAAN'),
+    (21, 'SP BOJONEGORO'), (22, 'SP PADEMAWU'), (23, 'SP WONOKROMO'), (24, 'SP DEKET'),
+    (25, 'SP SIMOKERTO'), (26, 'SP SIDOARJO'), (27, 'SP KEBOMAS'), (28, 'SP BUGUL KIDUL'),
+    (29, 'SP RENGEL'), (30, 'SP BRONDONG'), (31, 'SP KENJERAN'), (32, 'SP TANGGULANGIN'),
+    (33, 'SP PABEAN CANTIAN'), (34, 'SP BANGIL'), (35, 'SP MANTUP'), (36, 'SP WARU'),
+    (37, 'SP TEGALSARI'), (38, 'SP LARANGAN'), (39, 'SP KETAPANG'), (40, 'SP KRATON'),
+    (41, 'SP SAWAHAN'), (42, 'SP TANDES'), (43, 'SP TENGGILIS MEJOYO'), (44, 'SP PURWOSARI'),
+    (45, 'SP GAYUNGAN'), (46, 'SP TAMBAKSARI'), (47, 'SP BUBUTAN'), (48, 'SP BEJI'),
+    (49, 'SP KREMBUNG'), (50, 'SP PRAMBON'), (51, 'SP JAMBANGAN'), (52, 'SP SOKO'),
+    (53, 'SP SUMBEREJO'), (54, 'SP DUKUH PAKIS'), (55, 'SP CERME'), (56, 'SP BENOWO'),
+    (57, 'SP TANAH MERAH'), (58, 'SP KAMAL'), (59, 'SP SUKODONO'), (60, 'SP BAURENO'),
+    (61, 'SP GEDANGAN'), (62, 'SP DRIYOREJO'), (63, 'SP SUKOLILO'), (64, 'SP MERAKURAK'),
+    (65, 'SP BUNGAH'), (66, 'SP WONOREJO'), (67, 'SP KARANGGENENG'), (68, 'SP KEMBANG BAHU'),
+    (69, 'SP JENU'), (70, 'SP PALANG'), (71, 'SP DUDUK SAMPEYAN'), (72, 'SP BUDURAN'),
+    (73, 'SP PACIRAN'), (74, 'SP SEKARAN'), (75, 'SP AROSBAYA'), (76, 'SP OMBEN'),
+    (77, 'SP KARANG PILANG'), (78, 'SP TEMAYANG'), (79, 'SP TARIK'), (80, 'SP WIYUNG'),
+    (81, 'SP PURWOREJO'), (82, 'SP KALITIDU'), (83, 'SP BALONGBENDO'), (84, 'SP LENTENG'),
+    (85, 'Sub DC Bojonegoro'), (86, 'Sub DC Madura'), (87, 'SP BALEGA'), (88, 'SP BALONGPANGGANG'),
+    (89, 'SP BANGILAN'), (90, 'SP BURNEH'), (91, 'SP GEMPOL'), (92, 'SP GENTENG'),
+    (93, 'SP GUBENG'), (94, 'SP NGRAHO'), (95, 'SP KEDUNGPRING'), (96, 'SP KLAMPIS'),
+    (97, 'SP LAKARSANTRI'), (98, 'SP MANYAR'), (99, 'SP MENGANTI'), (100, 'SP NGIMBANG'),
+    (101, 'SP PADANGAN'), (102, 'SP SEDATI'), (103, 'SP SEDAYU'), (104, 'SP SEMAMPIR'),
+    (105, 'SP SENORI'), (106, 'SP SUGIO'), (107, 'SP TAMBELENGAN'), (108, 'SP WONOAYU'),
+    (109, 'SP SEPULUH'), (110, 'SP POHJENTREK'), (111, 'SP PRINGEN'), (112, 'SP AMBUNTEN'),
+    (113, 'SP MULYOREJO'), (114, 'SP KAPAS'), (115, 'SP PAKONG'), (116, 'SP BATU MARMAR'),
+    (117, 'SP SINGGAHAN'), (118, 'SP PLUMPANG'), (119, 'SP KEDUNG ADEM'), (120, 'SP KWANYAR'),
+    (121, 'SP WRINGINANOM'), (122, 'SP NGORO'), (123, 'SP BENDUL-CLUB'), (124, 'SP DARMOKALI-CLUB'),
+    (125, 'SP DRYOREJO-CLUB'), (126, 'SP KALIMAS-CLUB'), (127, 'SP KALIMAS BARAT-CLUB'),
+    (128, 'SP KELASI-CLUB'), (129, 'SP LIDAH-CLUB'), (130, 'SP LINGKAR TIMUR-CLUB'),
+    (131, 'SP LONTAR-CLUB'), (132, 'SP MARGOMULYO-CLUB'), (133, 'SP PAMEKASAN-CLUB'),
+    (134, 'SP PANDAAN-CLUB'), (135, 'SP PASURUAN-CLUB'), (136, 'SP SEPANJANG-CLUB'),
+    (137, 'SP SIDAYU-CLUB'), (138, 'SP SUMENEP-CLUB'), (139, 'SP TIDAR-CLUB'),
+    (140, 'SP TROPODO-CLUB'), (141, 'SP UNGGUL-CLUB'), (142, 'SP JABON'),
+    (143, 'SP PANDAAN 2'), (144, 'SP GRESIK 2'), (148, 'CABANG SBY'),
+    (149, 'SP WONOCOLO'), (150, 'SP TULANGAN')
+),
+matched AS (
+  SELECT DISTINCT ON (u.id)
+    u.id,
+    COALESCE(m.id, 148) AS target_sp_id
+  FROM users u
+  LEFT JOIN master_sp m
+    ON regexp_replace(lower(trim(u.name)), '\s+', ' ', 'g') = regexp_replace(lower(trim(m.nama_spoint)), '\s+', ' ', 'g')
+  ORDER BY u.id, m.id NULLS LAST
+)
+UPDATE users u
+SET stock_point_id = matched.target_sp_id
+FROM matched
+WHERE u.id = matched.id
+  AND u.stock_point_id IS DISTINCT FROM matched.target_sp_id;
+
+####################
+
+
+
 
 ALTER TABLE digital_receipt_items
   ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'PENDING';
@@ -162,10 +251,3 @@ ALTER TABLE digital_receipts
   ADD CONSTRAINT digital_receipts_status_check
   CHECK (status IN ('DRAFT', 'PENDING_SIGN', 'PARTIAL', 'COMPLETED', 'VOID', 'REJECTED'));
 
-
-  ALTER TABLE public.users
-  ADD COLUMN can_approve_receipt boolean NOT NULL DEFAULT false;
-
-CREATE INDEX IF NOT EXISTS idx_users_can_approve_receipt
-  ON public.users (can_approve_receipt)
-  WHERE COALESCE(is_deleted, false) = false;

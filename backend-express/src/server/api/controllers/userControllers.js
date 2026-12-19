@@ -68,6 +68,12 @@ class UserController {
           user.can_approve_receipt ?? user.canApproveReceipt ?? false
         );
 
+        const rawStockPointId = user.stock_point_id ?? user.stockPointId;
+        const stockPointId =
+          rawStockPointId !== undefined && rawStockPointId !== null && rawStockPointId !== ''
+            ? Number(rawStockPointId)
+            : null;
+
         try {
           // Cek apakah email sudah terdaftar di database
           const existingUser = await UserRepository.findByEmail(email);
@@ -85,7 +91,8 @@ class UserController {
             name,
             email,
             hashedPassword,
-            canApproveReceipt
+            canApproveReceipt,
+            stockPointId: Number.isFinite(stockPointId) ? stockPointId : null
           };
 
           // Otomatis tersimpan dan mendapat akses menu Dashboard
@@ -133,6 +140,21 @@ class UserController {
               ? false
               : undefined;
 
+      const hasStockPointField =
+        Object.prototype.hasOwnProperty.call(req.body, 'stock_point_id') ||
+        Object.prototype.hasOwnProperty.call(req.body, 'stockPointId');
+      const rawStockPointId = req.body.stock_point_id ?? req.body.stockPointId;
+
+      let stockPointId = undefined;
+      if (hasStockPointField) {
+        if (rawStockPointId === null || rawStockPointId === '') {
+          stockPointId = null;
+        } else {
+          const parsed = Number(rawStockPointId);
+          stockPointId = Number.isFinite(parsed) ? parsed : null;
+        }
+      }
+
       const existingUser = await UserRepository.findById(id);
       if (!existingUser) {
         return res.status(404).json({ success: false, error: "User tidak ditemukan" });
@@ -155,7 +177,8 @@ class UserController {
         name: name !== undefined ? name : null,
         email: email !== undefined ? email : null,
         hashedPassword,
-        canApproveReceipt
+        canApproveReceipt,
+        stockPointId
       };
 
       const updated = await UserRepository.update(id, updateData);

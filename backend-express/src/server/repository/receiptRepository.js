@@ -343,12 +343,11 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
 
       chunk.forEach((inv, idx) => {
         lineNo += 1;
-        const base = idx * 14;
+        const base = idx * 13;
         values.push(
           crypto.randomUUID(),
           receiptId,
           lineNo,
-          inv.tanggal,
           inv.cust_cd,
           inv.cust_nm,
           inv.no_invoice,
@@ -361,7 +360,7 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
           JSON.stringify(inv.extra_data || {})
         );
         placeholders.push(
-          `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13},$${base + 14}::jsonb)`
+          `($${base + 1},$${base + 2},$${base + 3},NOW(),$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13}::jsonb)`
         );
       });
 
@@ -415,6 +414,7 @@ async function bulkInsertInvoices(receiptId, invoices, actorUserId, ipAddress) {
     client.release();
   }
 }
+
 
 async function confirmReceipt(receiptId, actorUserId, { signatureReceiverPath, decisions = [], note }, ipAddress, userAgent) {
   const client = await pool.connect();

@@ -4,10 +4,21 @@ class UserRepository {
   // Ambil semua daftar user (tanpa mengembalikan password demi keamanan)
   static async findAll() {
     const query = `
-      SELECT id, name, email, created_at ,can_approve_receipt
-      FROM users 
-      WHERE is_deleted = false
-      ORDER BY name ASC
+      SELECT
+        u.id,
+        u.name,
+        u.email,
+        u.created_at,
+        u.can_approve_receipt,
+        u.stock_point_id,
+        sp.kode_spoint,
+        sp.nama_spoint,
+        sp.nama_cab,
+        sp.area
+      FROM users u
+      LEFT JOIN stock_points sp ON sp.id = u.stock_point_id
+      WHERE u.is_deleted = false
+      ORDER BY sp.kode_spoint ASC
     `;
     const result = await pool.query(query);
     return result.rows;
@@ -54,6 +65,7 @@ static async findByEmail(email) {
       email,
       hashedPassword,
       canApproveReceipt = false,
+      stockPointId = null, // terima stockPointId atau sesuaikan dengan payload controller
     } = userData;
     const dashboardMenuId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'; // ID Menu Dashboard
 
@@ -64,9 +76,9 @@ static async findByEmail(email) {
 
       // 1. Insert data user baru
       const userQuery = `
-        INSERT INTO users (id, name, email, password, can_approve_receipt)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING id, name, email, can_approve_receipt, created_at
+        INSERT INTO users (id, name, email, password, can_approve_receipt, stock_point_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id, name, email, can_approve_receipt, stock_point_id, created_at
       `;
       const userValues = [
         id,
@@ -74,6 +86,7 @@ static async findByEmail(email) {
         email,
         hashedPassword,
         Boolean(canApproveReceipt),
+        stockPointId ?? null,
       ];
       const userResult = await client.query(userQuery, userValues);
       const newUser = userResult.rows[0];
@@ -98,35 +111,45 @@ static async findByEmail(email) {
 
   // Update user berdasarkan ID
   static async update(userId, userData) {
-    const { name, email, hashedPassword, canApproveReceipt } = userData;
+    const {
+      name,
+      email,
+      hashedPassword,
+      canApproveReceipt,
+      stockPointId,
+    } = userData;
+
     const canApproveParam =
       typeof canApproveReceipt === 'boolean' ? canApproveReceipt : null;
 
-    let query = '';
-    let values = [];
+    // undefined berarti tidak diubah (COALESCE), null/number berarti di-set
+    const shouldUpdateStockPoint = stockPointId !== undefined;
+    const stockPointParam = shouldUpdateStockPoint ? (stockPointId || null) : null;
+
+    const setClauses = [
+      'name = COALESCE($1, name)',
+      'email = COALESCE($2, email)',
+      'can_approve_receipt = COALESCE($3, can_approve_receipt)',
+    ];
+    const values = [name, email, canApproveParam];
 
     if (hashedPassword) {
-      query = `
-        UPDATE users
-        SET name = COALESCE($1, name),
-            email = COALESCE($2, email),
-            password = COALESCE($3, password),
-            can_approve_receipt = COALESCE($4, can_approve_receipt)
-        WHERE id = $5
-        RETURNING id, name, email, can_approve_receipt, created_at
-      `;
-      values = [name, email, hashedPassword, canApproveParam, userId];
-    } else {
-      query = `
-        UPDATE users
-        SET name = COALESCE($1, name),
-            email = COALESCE($2, email),
-            can_approve_receipt = COALESCE($3, can_approve_receipt)
-        WHERE id = $4
-        RETURNING id, name, email, can_approve_receipt, created_at
-      `;
-      values = [name, email, canApproveParam, userId];
+      values.push(hashedPassword);
+      setClauses.push(`password = COALESCE($${values.length}, password)`);
     }
+
+    if (shouldUpdateStockPoint) {
+      values.push(stockPointParam);
+      setClauses.push(`stock_point_id = $${values.length}`);
+    }
+
+    values.push(userId);
+    const query = `
+      UPDATE users
+      SET ${setClauses.join(',\n          ')}
+      WHERE id = $${values.length}
+      RETURNING id, name, email, can_approve_receipt, stock_point_id, created_at
+    `;
 
     const result = await pool.query(query, values);
     return result.rows[0];

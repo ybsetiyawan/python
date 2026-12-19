@@ -216,7 +216,7 @@ exports.bulkImportInvoices = async (req, res) => {
 
     const normalized = rawRows
       .map((r) => normalizeInvoiceRow(r, mapping))
-      .filter((r) => r.tanggal && r.cust_cd && r.no_invoice);
+      .filter((r) => r.cust_cd && r.no_invoice);
 
     if (!normalized.length) {
       return res.status(400).json({ success: false, message: 'Tidak ada baris faktur valid untuk diimport' });
@@ -228,6 +228,8 @@ exports.bulkImportInvoices = async (req, res) => {
     return res.status(400).json({ success: false, message: err.message });
   }
 };
+
+
 exports.confirmReceipt = async (req, res) => {
   try {
     const actorUserId = req.user?.id;
