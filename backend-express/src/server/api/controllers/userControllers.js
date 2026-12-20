@@ -67,6 +67,12 @@ class UserController {
         const canApproveReceipt = Boolean(
           user.can_approve_receipt ?? user.canApproveReceipt ?? false
         );
+        const canChats = Boolean(
+          user.can_chats ?? user.canChats ?? false
+        );
+        const canCreateGroup = Boolean(
+          user.can_create_group ?? user.canCreateGroup ?? false
+        );
 
         const rawStockPointId = user.stock_point_id ?? user.stockPointId;
         const stockPointId =
@@ -92,6 +98,8 @@ class UserController {
             email,
             hashedPassword,
             canApproveReceipt,
+            canChats,
+            canCreateGroup,
             stockPointId: Number.isFinite(stockPointId) ? stockPointId : null
           };
 
@@ -140,6 +148,13 @@ class UserController {
               ? false
               : undefined;
 
+      const canChats = Boolean(
+        req.body.can_chats ?? req.body.canChats ?? false
+      );
+      const canCreateGroup = Boolean(
+        req.body.can_create_group ?? req.body.canCreateGroup ?? false
+      );
+
       const hasStockPointField =
         Object.prototype.hasOwnProperty.call(req.body, 'stock_point_id') ||
         Object.prototype.hasOwnProperty.call(req.body, 'stockPointId');
@@ -178,6 +193,8 @@ class UserController {
         email: email !== undefined ? email : null,
         hashedPassword,
         canApproveReceipt,
+        canChats,
+        canCreateGroup,
         stockPointId
       };
 

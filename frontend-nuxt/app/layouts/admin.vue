@@ -1,17 +1,27 @@
 <template>
   <v-app class="workspace-layout" :class="{ 'slide-out-right': isLoggingOut }">
     <!-- NAVIGATION DRAWER: LIGHT & CLEAN -->
-    <v-navigation-drawer v-model="drawer" elevation="0" class="sidebar-clean border-e-sm" :width="280">
+    <v-navigation-drawer
+      v-model="drawer"
+      :rail="isRail"
+      :rail-width="76"
+      :width="276"
+      elevation="0"
+      class="sidebar-clean border-e-sm"
+    >
       <!-- KARTU PROFIL USER DI SIDEBAR -->
-      <div class="px-4 py-4">
-        <div class="user-profile-box pa-3 d-flex align-center">
+      <div class="px-3 pt-4 pb-2">
+        <div
+          class="user-profile-box d-flex align-center"
+          :class="isRail ? 'is-rail' : 'pa-3'"
+        >
           <v-badge dot location="bottom end" color="success" offset-x="2" offset-y="2">
             <v-avatar color="indigo-darken-2" size="38" class="elevation-1">
               <span class="text-white font-weight-bold text-subtitle-2">{{ userInitials }}</span>
             </v-avatar>
           </v-badge>
 
-          <div class="ml-3 d-flex flex-column" style="min-width: 0">
+          <div v-if="!isRail" class="ml-3 d-flex flex-column" style="min-width: 0">
             <span class="text-slate-400 font-weight-medium" style="font-size: 10px; line-height: 1">
               Logged in as,
             </span>
@@ -22,87 +32,124 @@
         </div>
       </div>
 
-      <v-divider class="mx-4 mb-2 border-slate-200"></v-divider>
+      <v-divider class="mx-4 my-2 border-slate-200" />
 
       <!-- NAVIGATION MENU -->
-      <v-list nav density="comfortable" class="px-3 custom-menu-list">
-        <v-list-subheader class="text-uppercase font-weight-bold text-caption text-slate-400 px-3 mb-1"
-          style="font-size: 10px; letter-spacing: 0.8px;">
+      <v-list nav density="comfortable" class="px-2.5 custom-menu-list" :class="{ 'is-rail-list': isRail }">
+        <v-list-subheader
+          v-if="!isRail"
+          class="text-uppercase font-weight-bold text-caption text-slate-400 px-3 mb-1"
+          style="font-size: 10px; letter-spacing: 0.8px;"
+        >
           Menu Navigasi
         </v-list-subheader>
 
-        <!-- Loading State -->
         <div v-if="menuLoading" class="px-4 py-6 text-center text-slate-400 text-caption">
-          Memuat menu...
+          {{ isRail ? '•••' : 'Memuat menu...' }}
         </div>
 
-        <!-- Render Menu Dinamis dari Tabel menus -->
         <template v-else>
-          <template v-for="menu in menus" :key="menu.id || menu.path">
-            <v-list-item :to="isActionMenu(menu) ? undefined : menu.path" @click="handleMenuClick(menu)"
-              color="indigo-darken-2" rounded="xl" class="mb-1.5 menu-item-custom">
-              <template v-slot:prepend>
-                <v-icon :icon="formatIcon(menu.icon)" size="20" class="mr-3 text-indigo-darken-2" />
-              </template>
+          <v-list-item
+            v-for="menu in menus"
+            :key="menu.id || menu.path"
+            :to="isActionMenu(menu) ? undefined : menu.path"
+            color="indigo-darken-2"
+            rounded="xl"
+            class="mb-1.5 menu-item-custom"
+            :class="{ 'is-rail-item': isRail }"
+            :title="isRail ? undefined : menu.name"
+            @click="handleMenuClick(menu)"
+          >
+            <template #prepend>
+              <div class="icon-badge-anchor" :class="{ 'is-rail': isRail }">
+                <v-icon :icon="formatIcon(menu.icon)" size="20" class="text-indigo-darken-2" />
+                <span
+                  v-if="canChats && isChatMenu(menu) && totalUnread > 0 && isRail"
+                  class="rail-unread-badge"
+                >
+                  {{ totalUnread > 9 ? '9+' : totalUnread }}
+                </span>
+              </div>
+            </template>
 
-              <v-list-item-title class="font-weight-medium" style="font-size: 13.5px;">
-                {{ menu.name }}
-              </v-list-item-title>
-            </v-list-item>
-          </template>
+            <template v-if="canChats && isChatMenu(menu) && totalUnread > 0 && !isRail" #append>
+              <span class="menu-unread-pill">
+                {{ totalUnread > 99 ? '99+' : totalUnread }}
+              </span>
+            </template>
+          </v-list-item>
         </template>
       </v-list>
 
       <!-- DRAWER FOOTER / COPYRIGHT -->
-      <template v-slot:append>
-        <div class="pa-4 text-center border-t-sm border-slate-100">
+      <template #append>
+        <div class="pa-3 text-center border-t-sm border-slate-100">
           <p class="text-slate-400 font-weight-medium m-0" style="font-size: 11px;">
-            Copyright &copy; @Ybs - EDPSBY 2026
+            {{ isRail ? 'EDPSBY' : 'Copyright © @Ybs - EDPSBY 2026' }}
           </p>
         </div>
       </template>
     </v-navigation-drawer>
 
     <!-- APP BAR: MODERN BREADCRUMB STYLE -->
-    <v-app-bar elevation="0" class="border-b-sm bg-white px-6 appbar-clean" height="70">
+    <v-app-bar elevation="0" class="border-b-sm bg-white px-5 appbar-clean" height="68">
       <v-app-bar-nav-icon @click="drawer = !drawer" class="d-md-none text-slate-700 mr-2" />
 
-      <!-- Breadcrumb / Penunjuk Posisi Halaman Aktif -->
+      <!-- Tombol minimalis / perlebar sidebar -->
+      <button
+        type="button"
+        class="rail-toggle-btn d-none d-md-inline-flex mr-3"
+        :title="isRail ? 'Perlebar sidebar' : 'Minimalis sidebar'"
+        @click="toggleRail"
+      >
+        <v-icon :icon="isRail ? 'mdi-dock-left' : 'mdi-backburger'" size="18" />
+      </button>
+
+      <!-- Breadcrumb -->
       <div class="d-flex align-center breadcrumb-container">
         <span class="breadcrumb-root">EDPSBY Workspace</span>
         <v-icon size="14" class="text-slate-400 mx-2">mdi-chevron-right</v-icon>
         <div class="breadcrumb-current">
-          <v-icon size="14" class="mr-2 text-indigo-darken-2">mdi-checkbox-blank-circle</v-icon>
+          <v-icon size="12" class="mr-2 text-indigo-darken-2">mdi-circle</v-icon>
           <span>{{ currentMenuTitle }}</span>
         </div>
       </div>
 
       <v-spacer />
 
-      <!-- KOTAK PENCARIAN CEPAT DOKUMEN / FORM / SPREADSHEET MENGGUNAKAN V-MENU -->
-      <div class="quick-search-container d-none d-md-flex align-center mr-4">
+      <!-- KOTAK PENCARIAN CEPAT -->
+      <div class="quick-search-container d-none d-md-flex align-center mr-3">
         <v-menu v-model="showSearchResults" :close-on-content-click="false" location="bottom end" offset="8">
-          <template v-slot:activator="{ props }">
+          <template #activator="{ props }">
             <div class="search-input-wrapper" v-bind="props">
               <v-icon size="16" class="search-icon">mdi-magnify</v-icon>
-              <input type="text" v-model="globalSearchQuery" placeholder="Cari judul atau ID dokumen..."
-                class="global-search-input" />
+              <input
+                type="text"
+                v-model="globalSearchQuery"
+                placeholder="Cari judul atau ID dokumen..."
+                class="global-search-input"
+              />
               <span v-if="globalSearchQuery" @click="clearSearch" class="clear-search-btn">&times;</span>
             </div>
           </template>
 
-          <!-- Dropdown Hasil Pencarian Aman dari Terpotong -->
           <v-card class="elevation-6 rounded-xl pa-2" width="340">
             <div v-if="searchResults.length > 0">
-              <div v-for="item in searchResults" :key="item.id" class="search-result-row pa-2.5 mb-2 rounded-lg"
+              <div
+                v-for="item in searchResults"
+                :key="item.id"
+                class="search-result-row pa-2.5 mb-2 rounded-lg"
                 @click="selectSearchResult(item)"
-                style="cursor: pointer; background: #ffffff; border: 1px solid #e0e0e0; transition: all 0.2s;">
-
+                style="cursor: pointer; background: #ffffff; border: 1px solid #e0e0e0; transition: all 0.2s;"
+              >
                 <div class="d-flex flex-column">
-                  <!-- Baris Atas: Kategori & Pembuat -->
                   <div class="d-flex align-center justify-space-between mb-1">
-                    <v-chip size="x-small" :color="item.type === 'spreadsheet' ? 'success' : 'primary'" variant="flat"
-                      class="font-weight-bold text-white px-2">
+                    <v-chip
+                      size="x-small"
+                      :color="item.type === 'spreadsheet' ? 'success' : 'primary'"
+                      variant="flat"
+                      class="font-weight-bold text-white px-2"
+                    >
                       {{ item.type === 'spreadsheet' ? '📊 Spreadsheet' : '📝 Formulir' }}
                     </v-chip>
 
@@ -111,17 +158,15 @@
                     </span>
                   </div>
 
-                  <!-- Judul Dokumen -->
                   <span class="font-weight-bold text-body-2 text-grey-darken-4 mt-1">{{ item.title }}</span>
 
-                  <!-- ID Lengkap di Bawah -->
                   <div
                     class="text-caption font-monospace mt-2 px-2 py-0.5 rounded text-primary-darken-2 bg-primary-lighten-5"
-                    style="font-size: 10px; width: fit-content; border: 1px dashed rgba(var(--v-theme-primary), 0.3);">
+                    style="font-size: 10px; width: fit-content; border: 1px dashed rgba(var(--v-theme-primary), 0.3);"
+                  >
                     ID: {{ item.id }}
                   </div>
                 </div>
-
               </div>
             </div>
             <div v-else class="text-center py-3 text-slate-400 text-caption">
@@ -131,6 +176,27 @@
         </v-menu>
       </div>
 
+      <!-- KONTROL SUARA NOTIFIKASI CHAT -->
+      <div v-if="canChats" class="d-flex align-center mr-3" style="gap: 6px;">
+        <button
+          type="button"
+          class="sound-btn"
+          :class="{ 'is-muted': !soundEnabled }"
+          :title="soundEnabled ? 'Suara notifikasi aktif (klik untuk mute)' : 'Suara notifikasi mute'"
+          @click="toggleSound"
+        >
+          <v-icon :icon="soundEnabled ? 'mdi-volume-high' : 'mdi-volume-off'" size="18" />
+        </button>
+        <button
+          type="button"
+          class="sound-btn subtle"
+          title="Tes suara notifikasi"
+          @click="playNotificationSound(true)"
+        >
+          <v-icon icon="mdi-play-circle-outline" size="18" />
+        </button>
+      </div>
+
       <!-- USER INFO RIGHT -->
       <div class="d-flex align-center">
         <v-avatar size="38" color="indigo-lighten-5" class="mr-3 border-indigo-subtle">
@@ -138,16 +204,18 @@
         </v-avatar>
 
         <div class="overflow-hidden d-none d-sm-block">
-          <div class="text-subtitle-2 font-weight-bold text-truncate text-slate-900"
-            style="font-size: 13px !important;">
+          <div class="text-subtitle-2 font-weight-bold text-truncate text-slate-900" style="font-size: 13px !important;">
             {{ userName }}
           </div>
           <v-tooltip text="Keluar dari sistem" location="bottom">
             <template #activator="{ props }">
-              <div v-bind="props"
+              <div
+                v-bind="props"
                 class="text-caption text-rose-600 font-weight-semibold cursor-pointer d-flex align-center logout-trigger"
-                @click="logout" style="font-size: 11px !important;">
-                <v-icon size="12" class="mr-1">mdi:logout</v-icon>
+                @click="logout"
+                style="font-size: 11px !important;"
+              >
+                <v-icon size="12" class="mr-1">mdi-logout</v-icon>
                 Keluar
               </div>
             </template>
@@ -158,9 +226,9 @@
 
     <!-- MAIN CONTENT CONTAINER -->
     <v-main class="main-background">
-      <v-container fluid class="pa-6">
+      <v-container fluid class="pa-6" style="min-width: 0;">
         <v-fade-transition mode="out-in">
-          <div>
+          <div style="min-width: 0;">
             <NuxtPage />
           </div>
         </v-fade-transition>
@@ -170,7 +238,7 @@
     <!-- SNACKBAR NOTIFICATION -->
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" location="top right" timeout="3000" rounded="pill">
       {{ snackbar.text }}
-      <template v-slot:actions>
+      <template #actions>
         <v-btn variant="text" @click="snackbar.show = false">Tutup</v-btn>
       </template>
     </v-snackbar>
@@ -183,8 +251,16 @@
         </v-card-title>
 
         <v-card-text class="px-4 pt-2 pb-0">
-          <v-text-field v-model="exportPassword" label="Masukkan Password" type="password" variant="outlined"
-            density="comfortable" color="indigo-darken-2" class="rounded-xl" autofocus />
+          <v-text-field
+            v-model="exportPassword"
+            label="Masukkan Password"
+            type="password"
+            variant="outlined"
+            density="comfortable"
+            color="indigo-darken-2"
+            class="rounded-xl"
+            autofocus
+          />
         </v-card-text>
 
         <v-card-actions class="px-4 pb-4">
@@ -192,8 +268,12 @@
           <v-btn variant="text" class="text-slate-600 text-none" @click="showExportDialog = false">
             Batal
           </v-btn>
-          <v-btn color="indigo-darken-2" class="text-none rounded-xl px-5" :loading="exportLoading"
-            @click="exportExcel">
+          <v-btn
+            color="indigo-darken-2"
+            class="text-none rounded-xl px-5"
+            :loading="exportLoading"
+            @click="exportExcel"
+          >
             Download
           </v-btn>
         </v-card-actions>
@@ -204,8 +284,11 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
-import { useRouter, useRoute, useNuxtApp } from "#imports";
+import { useDisplay } from "vuetify";
+import { io, type Socket } from "socket.io-client";
+import { useRouter, useRoute, useNuxtApp, useRuntimeConfig } from "#imports";
 import { useAuth } from "~~/app/composables/useAuth";
+import { useChatUnread } from "~~/app/composables/useChatUnread";
 
 const showExportDialog = ref(false);
 const exportPassword = ref("");
@@ -213,9 +296,28 @@ const exportLoading = ref(false);
 
 const router = useRouter();
 const route = useRoute();
+const config = useRuntimeConfig();
+const { mdAndUp } = useDisplay();
+const isDesktop = computed(() => mdAndUp.value);
+
 const { logout: authLogout } = useAuth();
+const {
+  totalUnread,
+  soundEnabled,
+  setSoundEnabled,
+  loadSoundPref,
+  unlockAudio,
+  playNotificationSound,
+  refreshUnread
+} = useChatUnread();
+
 const drawer = ref(true);
+const rail = ref(false);
+const isRail = computed(() => isDesktop.value && rail.value);
+
 const userName = ref("Guest");
+const userId = ref<string | null>(null);
+const canChats = ref(false);
 const isLoggingOut = ref(false);
 
 const menus = ref<any[]>([]);
@@ -224,11 +326,41 @@ const globalSearchQuery = ref("");
 const searchResults = ref<any[]>([]);
 const showSearchResults = ref(false);
 
+let chatBadgeSocket: Socket | null = null;
+let unreadRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
 const snackbar = ref({
   show: false,
   text: "",
   color: "success",
 });
+
+const scheduleUnreadRefresh = () => {
+  if (unreadRefreshTimer) clearTimeout(unreadRefreshTimer);
+  unreadRefreshTimer = setTimeout(() => {
+    refreshUnread();
+  }, 200);
+};
+
+const toggleRail = () => {
+  rail.value = !rail.value;
+  try {
+    localStorage.setItem("edpsby_sidebar_rail", rail.value ? "1" : "0");
+  } catch {}
+};
+
+const toggleSound = () => {
+  const next = !soundEnabled.value;
+  setSoundEnabled(next);
+  if (next) {
+    playNotificationSound(true);
+    notify("Suara notifikasi chat aktif", "info");
+  } else {
+    notify("Suara notifikasi chat dimatikan", "warning");
+  }
+};
+
+const isChatMenu = (menu: any) => String(menu?.path || "").startsWith("/admin/chat");
 
 watch(
   () => route.query.error,
@@ -241,7 +373,6 @@ watch(
   { immediate: true }
 );
 
-// Watcher reaktif pencarian global
 watch(globalSearchQuery, async (newQuery) => {
   if (!newQuery || !newQuery.trim()) {
     searchResults.value = [];
@@ -272,8 +403,8 @@ function notify(message: string, color: string = "success") {
 }
 
 function formatIcon(iconStr: string) {
-  if (!iconStr) return 'mdi-view-dashboard';
-  return iconStr.replace(':', '-');
+  if (!iconStr) return "mdi-view-dashboard";
+  return iconStr.replace(":", "-");
 }
 
 const currentMenuTitle = computed(() => {
@@ -297,60 +428,127 @@ const fetchSidebarMenus = async () => {
   }
 };
 
-// Fungsi untuk mendeteksi apakah menu ini adalah aksi fungsional (bukan halaman biasa)
 function isActionMenu(menu: any) {
   const path = menu.path || "";
-  const name = menu.name.toLowerCase();
+  const name = (menu.name || "").toLowerCase();
 
   return (
-    path.includes('/export') ||
-    name.includes('ekspor') ||
-    name.includes('export') ||
-    path.includes('/bentopdf') ||
-    name.includes('pdf') ||
-    name.includes('bentopdf')
+    path.includes("/export") ||
+    name.includes("ekspor") ||
+    name.includes("export") ||
+    path.includes("/bentopdf") ||
+    name.includes("pdf") ||
+    name.includes("bentopdf")
   );
 }
 
-
-
 function handleMenuClick(menu: any) {
   const path = menu.path || "";
-  const name = menu.name.toLowerCase();
+  const name = (menu.name || "").toLowerCase();
 
-  // Jika menu ekspor, tetap buka dialog password
-  if (path.includes('/export') || name.includes('ekspor') || name.includes('export')) {
+  if (path.includes("/export") || name.includes("ekspor") || name.includes("export")) {
     showExportDialog.value = true;
     return;
   }
 
-  // Untuk menu PDF, cukup biarkan router Nuxt yang mengarahkan ke /admin/pdf-toolkit
-  router.push(path);
+  if (path && route.path !== path) {
+    router.push(path);
+  }
 }
 
+const initChatBadgeSocket = () => {
+  if (!userId.value || !canChats.value) return;
 
+  const apiBaseRaw = String((config.public as any)?.apiBase || "http://localhost:8090");
+  const socketOrigin = apiBaseRaw.replace(/\/api\/?$/, "");
+  const token =
+    localStorage.getItem("auth_token") ||
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("token") ||
+    "";
+
+  chatBadgeSocket = io(socketOrigin, {
+    auth: token ? { token } : undefined,
+    transports: ["websocket", "polling"]
+  });
+
+  chatBadgeSocket.on("connect", () => {
+    chatBadgeSocket?.emit("auth:identify", { user_id: userId.value });
+  });
+
+  chatBadgeSocket.on("message:new", (msg: any) => {
+    const fromOther = String(msg?.sender_id) !== String(userId.value);
+    if (!fromOther) return;
+
+    const notInChat = !route.path.startsWith("/admin/chat");
+    if (notInChat) {
+      totalUnread.value += 1;
+      playNotificationSound();
+      scheduleUnreadRefresh();
+    } else if (document.hidden) {
+      playNotificationSound();
+    }
+  });
+
+  chatBadgeSocket.on("room:read", ({ user_id }: any) => {
+    if (String(user_id) === String(userId.value)) {
+      scheduleUnreadRefresh();
+    }
+  });
+};
 
 const handleMenuUpdate = () => {
   fetchSidebarMenus();
 };
 
-onMounted(() => {
+onMounted(async () => {
+  loadSoundPref();
+  window.addEventListener("pointerdown", unlockAudio, { passive: true });
+  window.addEventListener("keydown", unlockAudio, { passive: true });
+
+  try {
+    const savedRail = localStorage.getItem("edpsby_sidebar_rail");
+    if (savedRail === "1") rail.value = true;
+  } catch {}
+
   const userData = localStorage.getItem("user_data");
   if (userData) {
     try {
-      const user = JSON.parse(userData);
-      userName.value = user.name || "User";
-    } catch (e) {
+      const parsed = JSON.parse(userData);
+      const u = parsed?.user || parsed;
+      userName.value = u?.name || "User";
+      const uid = u?.id ?? u?.user_id ?? u?.userId ?? null;
+      userId.value = uid != null ? String(uid) : null;
+      canChats.value = Boolean(u?.can_chats);
+    } catch {
       console.error("Gagal parsing user data dari localStorage");
     }
   }
 
-  fetchSidebarMenus();
+  // Fallback cek /chat/me bila user_data lama belum punya can_chats
+  if (userId.value && !canChats.value) {
+    try {
+      const { $api } = useNuxtApp();
+      const meRes: any = await $api("/chat/me", { method: "GET" }).catch(() => null);
+      if (meRes?.data?.can_chats) canChats.value = true;
+    } catch {}
+  }
+
+  await fetchSidebarMenus();
+  if (canChats.value) {
+    await refreshUnread();
+    initChatBadgeSocket();
+  }
   window.addEventListener("menu-access-updated", handleMenuUpdate);
 });
 
 onUnmounted(() => {
+  if (unreadRefreshTimer) clearTimeout(unreadRefreshTimer);
+  window.removeEventListener("pointerdown", unlockAudio);
+  window.removeEventListener("keydown", unlockAudio);
   window.removeEventListener("menu-access-updated", handleMenuUpdate);
+  chatBadgeSocket?.disconnect();
+  chatBadgeSocket = null;
 });
 
 const userInitials = computed(() => {
@@ -414,7 +612,7 @@ async function exportExcel() {
 const selectSearchResult = (item: any) => {
   showSearchResults.value = false;
   globalSearchQuery.value = "";
-  const targetPath = item.type === 'spreadsheet' ? `/admin/spreadsheets/${item.id}` : `/admin/forms/${item.id}`;
+  const targetPath = item.type === "spreadsheet" ? `/admin/spreadsheets/${item.id}` : `/admin/forms/${item.id}`;
   router.push(targetPath);
 };
 
@@ -427,7 +625,7 @@ const clearSearch = () => {
 
 <style scoped>
 .workspace-layout {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
   background-color: #f8fafc;
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.5s ease;
 }
@@ -440,12 +638,21 @@ const clearSearch = () => {
 .sidebar-clean {
   background-color: #ffffff !important;
   border-right: 1px solid #e2e8f0;
+  transition: width 0.2s ease;
 }
 
 .user-profile-box {
   background-color: #f8fafc;
   border: 1px solid #f1f5f9;
   border-radius: 14px;
+}
+
+.user-profile-box.is-rail {
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  margin: 0 auto;
+  justify-content: center;
 }
 
 .appbar-clean {
@@ -456,19 +663,132 @@ const clearSearch = () => {
   background-color: #f8fafc;
 }
 
+.custom-menu-list.is-rail-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-inline: 0 !important;
+}
+
 .menu-item-custom {
   font-weight: 500;
   color: #334155;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
 }
 
 .menu-item-custom:hover {
   background-color: #f1f5f9;
 }
 
+.menu-item-custom.is-rail-item {
+  width: 48px !important;
+  min-width: 48px !important;
+  max-width: 48px !important;
+  height: 48px !important;
+  min-height: 48px !important;
+  padding: 0 !important;
+  margin-inline: auto !important;
+  display: grid !important;
+  grid-template-columns: 0 1fr 0 !important;
+  place-items: center !important;
+}
+
+.menu-item-custom.is-rail-item :deep(.v-list-item__prepend) {
+  grid-column: 2;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.menu-item-custom.is-rail-item :deep(.v-list-item__append),
+.menu-item-custom.is-rail-item :deep(.v-list-item__content) {
+  display: none !important;
+}
+
+.icon-badge-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.icon-badge-anchor:not(.is-rail) {
+  margin-right: 12px;
+}
+
+.menu-unread-pill {
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 999px;
+}
+
+.rail-unread-badge {
+  position: absolute;
+  top: -6px;
+  right: -9px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ffffff;
+  pointer-events: none;
+}
+
 :deep(.v-list-item--active) {
   background-color: #eef2ff !important;
   color: #4f46e5 !important;
+}
+
+.rail-toggle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.rail-toggle-btn:hover {
+  background: #eef2ff;
+  color: #3730a3;
+}
+
+.sound-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #eef2ff;
+  color: #3730a3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sound-btn.subtle {
+  background: #f8fafc;
+  color: #475569;
+}
+
+.sound-btn.is-muted {
+  background: #f1f5f9;
+  color: #94a3b8;
 }
 
 .border-indigo-subtle {
@@ -515,7 +835,6 @@ const clearSearch = () => {
   border-radius: 10px;
 }
 
-/* Container Utama Pencarian */
 .quick-search-container {
   position: relative;
 }
@@ -577,26 +896,5 @@ const clearSearch = () => {
 
 .search-result-row:hover {
   background: #f8fafc;
-}
-
-.result-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #0f172a;
-  display: block;
-}
-
-.result-type {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.result-id {
-  font-size: 11px;
-  background: #eef2ff;
-  color: #4f46e5;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-weight: 600;
 }
 </style>

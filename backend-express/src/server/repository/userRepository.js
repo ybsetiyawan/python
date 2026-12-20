@@ -11,6 +11,8 @@ class UserRepository {
         u.created_at,
         u.can_approve_receipt,
         u.stock_point_id,
+        u.can_chats,
+        u.can_create_group,
         sp.kode_spoint,
         sp.nama_spoint,
         sp.nama_cab,
@@ -76,8 +78,8 @@ static async findByEmail(email) {
 
       // 1. Insert data user baru
       const userQuery = `
-        INSERT INTO users (id, name, email, password, can_approve_receipt, stock_point_id)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO users (id, name, email, password, can_approve_receipt, can_chats, can_create_group, stock_point_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id, name, email, can_approve_receipt, stock_point_id, created_at
       `;
       const userValues = [
@@ -86,6 +88,8 @@ static async findByEmail(email) {
         email,
         hashedPassword,
         Boolean(canApproveReceipt),
+        Boolean(canChats),
+        Boolean(canCreateGroup),
         stockPointId ?? null,
       ];
       const userResult = await client.query(userQuery, userValues);
@@ -116,6 +120,8 @@ static async findByEmail(email) {
       email,
       hashedPassword,
       canApproveReceipt,
+      canChats,
+      canCreateGroup,
       stockPointId,
     } = userData;
 
@@ -130,8 +136,10 @@ static async findByEmail(email) {
       'name = COALESCE($1, name)',
       'email = COALESCE($2, email)',
       'can_approve_receipt = COALESCE($3, can_approve_receipt)',
+      'can_chats = COALESCE($4, can_chats)',
+      'can_create_group = COALESCE($5, can_create_group)',
     ];
-    const values = [name, email, canApproveParam];
+    const values = [name, email, canApproveParam, canChats, canCreateGroup];
 
     if (hashedPassword) {
       values.push(hashedPassword);
@@ -148,7 +156,7 @@ static async findByEmail(email) {
       UPDATE users
       SET ${setClauses.join(',\n          ')}
       WHERE id = $${values.length}
-      RETURNING id, name, email, can_approve_receipt, stock_point_id, created_at
+      RETURNING id, name, email, can_approve_receipt, can_chats, can_create_group, stock_point_id, created_at
     `;
 
     const result = await pool.query(query, values);
@@ -161,7 +169,7 @@ static async findByEmail(email) {
       UPDATE users
       SET is_deleted = true
       WHERE id = $1
-      RETURNING id, name, email, can_approve_receipt, is_deleted, created_at
+      RETURNING id, name, email, can_approve_receipt, can_chats, can_create_group, stock_point_id, is_deleted, created_at
     `;
     const result = await pool.query(query, [userId]);
     return result.rows[0];

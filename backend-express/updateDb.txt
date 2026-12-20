@@ -251,3 +251,54 @@ ALTER TABLE digital_receipts
   ADD CONSTRAINT digital_receipts_status_check
   CHECK (status IN ('DRAFT', 'PENDING_SIGN', 'PARTIAL', 'COMPLETED', 'VOID', 'REJECTED'));
 
+
+
+20/12/2026
+
+CREATE TABLE chat_rooms (
+  id UUID PRIMARY KEY,
+  room_type VARCHAR(10) NOT NULL CHECK (room_type IN ('DIRECT', 'GROUP')),
+  direct_key VARCHAR(120) UNIQUE, -- format sorted 'uuidA:uuidB' khusus DIRECT
+  name VARCHAR(150),              -- nama grup (NULL untuk DIRECT)
+  created_by UUID NOT NULL,
+  last_message_id UUID,
+  last_message_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE chat_room_members (
+  room_id UUID NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL,
+  role VARCHAR(10) NOT NULL DEFAULT 'MEMBER' CHECK (role IN ('ADMIN', 'MEMBER')),
+  last_read_at TIMESTAMPTZ,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (room_id, user_id)
+);
+
+CREATE TABLE chat_messages (
+  id UUID PRIMARY KEY,
+  room_id UUID NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  sender_id UUID NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE chat_rooms
+  ADD CONSTRAINT fk_chat_rooms_last_message
+  FOREIGN KEY (last_message_id) REFERENCES chat_messages(id) ON DELETE SET NULL;
+
+CREATE INDEX idx_chat_members_user ON chat_room_members (user_id, room_id);
+CREATE INDEX idx_chat_rooms_last_msg ON chat_rooms (last_message_at DESC NULLS LAST);
+CREATE INDEX idx_chat_messages_room_time ON chat_messages (room_id, created_at DESC, id DESC);
+
+
+ALTER TABLE public.chat_messages
+  ALTER COLUMN body DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS message_type varchar(20) NOT NULL DEFAULT 'text',
+  ADD COLUMN IF NOT EXISTS attachment_url text,
+  ADD COLUMN IF NOT EXISTS attachment_name text,
+  ADD COLUMN IF NOT EXISTS attachment_mime varchar(100),
+  ADD COLUMN IF NOT EXISTS attachment_size bigint;
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_room_type
+  ON public.chat_messages USING btree (room_id, message_type, created_at DESC);

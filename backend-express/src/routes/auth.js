@@ -75,21 +75,24 @@ router.post("/login", async (req, res) => {
     const { email, password } = req.body;
 
     const user = await pool.query(
-  `SELECT
-     u.id,
-     u.name,
-     u.email,
-     u.password,
-     u.stock_point_id,
-     sp.kode_spoint,
-     sp.nama_spoint,
-     sp.nama_cab,
-     sp.area
-   FROM users u
-   LEFT JOIN stock_points sp ON sp.id = u.stock_point_id
-   WHERE u.email = $1`,
-  [email]
-);
+      `SELECT
+         u.id,
+         u.name,
+         u.email,
+         u.password,
+         u.stock_point_id,
+         u.can_chats,
+         u.can_create_group,
+         sp.kode_spoint,
+         sp.nama_spoint,
+         sp.nama_cab,
+         sp.area
+       FROM users u
+       LEFT JOIN stock_points sp ON sp.id = u.stock_point_id
+       WHERE u.email = $1
+         AND COALESCE(u.is_deleted, false) = false`,
+      [email]
+    );
 
     if (user.rows.length === 0) {
       return res.status(400).json({ error: "Email tidak ditemukan" });
@@ -104,42 +107,45 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ error: "Password salah" });
     }
 
+    const u = user.rows[0];
+
     // Generate JWT
     const token = jwt.sign(
       {
-        id: user.rows[0].id,
-        email: user.rows[0].email,
+        id: u.id,
+        email: u.email,
+        can_chats: Boolean(u.can_chats),
+        can_create_group: Boolean(u.can_create_group),
       },
       JWT_SECRET,
       { expiresIn: "5h" }
     );
-const u = user.rows[0];
 
-return res.json({
-  message: "Login berhasil",
-  token,
-  user: {
-    id: u.id,
-    username: u.username,
-    name: u.name,
-    email: u.email,
-    stock_point_id: u.stock_point_id,
-    kode_spoint: u.kode_spoint,
-    nama_spoint: u.nama_spoint,
-    nama_cab: u.nama_cab,
-    area: u.area,
-    stock_point: u.stock_point_id
-      ? {
-          id: u.stock_point_id,
-          kode_spoint: u.kode_spoint,
-          nama_spoint: u.nama_spoint,
-          nama_cab: u.nama_cab,
-          area: u.area
-        }
-      : null
-  }
-});
-
+    return res.json({
+      message: "Login berhasil",
+      token,
+      user: {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        stock_point_id: u.stock_point_id,
+        can_chats: Boolean(u.can_chats),
+        can_create_group: Boolean(u.can_create_group),
+        kode_spoint: u.kode_spoint,
+        nama_spoint: u.nama_spoint,
+        nama_cab: u.nama_cab,
+        area: u.area,
+        stock_point: u.stock_point_id
+          ? {
+              id: u.stock_point_id,
+              kode_spoint: u.kode_spoint,
+              nama_spoint: u.nama_spoint,
+              nama_cab: u.nama_cab,
+              area: u.area
+            }
+          : null
+      }
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
