@@ -60,13 +60,15 @@ static async findByEmail(email) {
 }
 
   // Tambah user baru
- static async create(userData) {
+static async create(userData) {
     const {
       id,
       name,
       email,
       hashedPassword,
       canApproveReceipt = false,
+      canChats = false,
+      canCreateGroup = false,
       stockPointId = null, // terima stockPointId atau sesuaikan dengan payload controller
     } = userData;
     const dashboardMenuId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'; // ID Menu Dashboard
@@ -80,7 +82,7 @@ static async findByEmail(email) {
       const userQuery = `
         INSERT INTO users (id, name, email, password, can_approve_receipt, can_chats, can_create_group, stock_point_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING id, name, email, can_approve_receipt, stock_point_id, created_at
+        RETURNING id, name, email, can_approve_receipt, can_chats, can_create_group, stock_point_id, created_at
       `;
       const userValues = [
         id,
