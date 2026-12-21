@@ -232,7 +232,7 @@
               icon="mdi-image-plus-outline"
               variant="text"
               color="indigo-darken-2"
-              :disabled="!canChats || sendingMessage"
+              disabled
               title="Pilih gambar"
               @click="fileInputRef?.click()"
             />
@@ -275,7 +275,8 @@
     <!-- DIALOG PREVIEW GAMBAR (WITH ZOOM & PAN) -->
     <v-dialog
       v-model="imagePreviewDialog.show"
-      max-width="920"
+      max-width="none"
+      width="min(94vw, 1360px)"
       @update:model-value="(val) => !val && resetZoom()"
     >
       <v-card class="rounded-2xl pa-3 bg-white">
@@ -1238,7 +1239,7 @@ onBeforeUnmount(() => {
 
 .lightbox-stage {
   width: 100%;
-  height: 72vh;
+  height: 80vh;
   background: #cbcdcf;
   border-radius: 12px;
   overflow: hidden;
@@ -1250,6 +1251,8 @@ onBeforeUnmount(() => {
 
 .lightbox-image {
   display: block;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
   max-height: 100%;
   border-radius: 8px;

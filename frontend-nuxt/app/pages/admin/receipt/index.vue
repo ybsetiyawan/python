@@ -874,7 +874,7 @@
                       Impor Massal Faktur (CSV / TSV)
                     </h4>
                     <p>
-                      Wajib sesuai template resmi, Maks. 2 MB &amp; 1000 baris.
+                      Wajib sesuai template resmi, Maks. 2 MB &amp; 500 baris.
                     </p>
                   </div>
                   <v-btn
@@ -977,10 +977,10 @@
                             {{ row.no_invoice }}
                           </td>
                           <td class="rc-nowrap rc-tabular">
-                            {{ row.invoice_date || "-" }}
+                            {{ formatShortDate(row.invoice_date) }}
                           </td>
                           <td class="rc-nowrap rc-tabular">
-                            {{ row.due_date || "-" }}
+                            {{ formatShortDate(row.due_date) }}
                           </td>
                           <td
                             class="text-right font-weight-bold rc-tabular rc-nowrap"
@@ -2350,6 +2350,14 @@ const formatTableAmount = (item: any) =>
 const parseSafeDate = (dateStr?: any): Date | null => {
   if (!dateStr) return null;
   const raw = String(dateStr).trim();
+  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    return new Date(
+      Number(dmyMatch[3]),
+      Number(dmyMatch[2]) - 1,
+      Number(dmyMatch[1]),
+    );
+  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const parts = raw.split("-").map(Number);
     return new Date(parts[0]!, parts[1]! - 1, parts[2]!);
@@ -2358,24 +2366,25 @@ const parseSafeDate = (dateStr?: any): Date | null => {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 };
 
-const formatShortDate = (dateStr?: any) => {
-  if (!dateStr) return "-";
+const formatDmyDate = (dateStr?: any): string | null => {
+  if (!dateStr) return null;
   const raw = String(dateStr).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    return `${String(dmyMatch[1]).padStart(2, "0")}/${String(dmyMatch[2]).padStart(2, "0")}/${dmyMatch[3]}`;
+  }
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  }
   const d = parseSafeDate(raw);
-  return d ? d.toISOString().slice(0, 10) : "-";
+  if (!d) return null;
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 };
 
-const formatDate = (dateStr?: any) => {
-  const d = parseSafeDate(dateStr);
-  return d
-    ? d.toLocaleDateString("id-ID", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : "-";
-};
+const formatShortDate = (dateStr?: any) => formatDmyDate(dateStr) || "-";
+
+const formatDate = (dateStr?: any) => formatDmyDate(dateStr) || "-";
 
 const formatDateTime = (dateStr?: any) => {
   const d = parseSafeDate(dateStr);
@@ -2657,8 +2666,8 @@ const sendToInbox = async (id: string) => {
 
 const downloadTemplateCSV = () => {
   const csv = [
-    "cust_cd,cust_nm,no_invoice,invoice_date,due_date,no_bpb_lpb,no_faktur_pajak,nominal,note",
-    'C001,"Toko Maju, PT",INV-2026-0001,2026-12-18,2027-01-17,BPB-01,010.001-26.00000001,1500000,Cek fisik',
+    "cust_cd,cust_nm,no_invoice,invoice_date,due_date,no_bpb,no_faktur_pajak,nominal,note",
+    'C001,"Toko Maju, PT",INV-2026-0001,18/12/2026,17/01/2027,BPB-01,010.001-26.00000001,1500000,Cek fisik',
   ].join("\n");
   const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -2699,16 +2708,65 @@ const splitCsvLine = (line: string, delimiter: string): string[] => {
   return result;
 };
 
-const isValidIsoDate = (raw: string): boolean => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
-  const [y, m, d] = raw.split("-").map(Number);
-  if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31) return false;
+const buildDmyDate = (y: number, m: number, d: number): string | null => {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
   const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${String(y).padStart(4, "0")}`;
+};
+
+const detectSlashOrDashOrder = (samples: string[]): "DMY" | "MDY" => {
+  let dmyScore = 0;
+  let mdyScore = 0;
+
+  for (const raw of samples) {
+    const m = raw.trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 12 && b <= 12) dmyScore += 2;
+    if (b > 12 && a <= 12) mdyScore += 2;
+  }
+
+  return mdyScore > dmyScore ? "MDY" : "DMY";
+};
+
+const parseFlexibleDateToDmy = (
+  raw: any,
+  order: "DMY" | "MDY",
+): { ok: boolean; dmy: string | null } => {
+  const s = String(raw ?? "").trim();
+  if (!s) return { ok: true, dmy: null };
+
+  const isoMatch = s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (isoMatch) {
+    const dmy = buildDmyDate(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]),
+      Number(isoMatch[3]),
+    );
+    return dmy ? { ok: true, dmy } : { ok: false, dmy: null };
+  }
+
+  const dmMatch = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (dmMatch) {
+    let year = Number(dmMatch[3]);
+    if (year < 100) year += year >= 70 ? 1900 : 2000;
+    const p1 = Number(dmMatch[1]);
+    const p2 = Number(dmMatch[2]);
+    const day = order === "MDY" ? p2 : p1;
+    const month = order === "MDY" ? p1 : p2;
+    const dmy = buildDmyDate(year, month, day);
+    return dmy ? { ok: true, dmy } : { ok: false, dmy: null };
+  }
+
+  return { ok: false, dmy: null };
 };
 
 const parseStrictNominal = (raw: any): { ok: boolean; value: number } => {
@@ -2822,24 +2880,31 @@ const parseCSVText = (
     return { rows: [], skipped: 0, errors };
   }
 
-  const rows: any[] = [];
-  const seenInvoices = new Set<string>();
-  let skipped = 0;
+  const dateSamples: string[] = [];
+  const parsedRawRows: Array<{ lineNum: number; obj: Record<string, any> }> =
+    [];
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
     const lineNum = i + 1;
     const cols = splitCsvLine(line, delimiter);
     const obj: Record<string, any> = {};
-
     mappedHeaders.forEach((mapped, idx) => {
       if (mapped) obj[mapped] = cols[idx] ?? "";
     });
+    parsedRawRows.push({ lineNum, obj });
+    if (obj.invoice_date) dateSamples.push(String(obj.invoice_date));
+    if (obj.due_date) dateSamples.push(String(obj.due_date));
+  }
 
+  const detectedOrder = detectSlashOrDashOrder(dateSamples);
+  const rows: any[] = [];
+  const seenInvoices = new Set<string>();
+  let skipped = 0;
+
+  for (const { lineNum, obj } of parsedRawRows) {
     const custCd = String(obj.cust_cd || "").trim();
     const noInvoice = String(obj.no_invoice || "").trim();
-    const invoiceDate = String(obj.invoice_date || "").trim();
-    const dueDate = String(obj.due_date || "").trim();
     const nominalCheck = parseStrictNominal(obj.nominal);
 
     if (!custCd || !noInvoice) {
@@ -2866,18 +2931,20 @@ const parseCSVText = (
       continue;
     }
 
-    if (invoiceDate && !isValidIsoDate(invoiceDate)) {
+    const invDate = parseFlexibleDateToDmy(obj.invoice_date, detectedOrder);
+    if (!invDate.ok) {
       skipped++;
       errors.push(
-        `Baris ${lineNum}: invoice_date "${invoiceDate}" harus format YYYY-MM-DD.`,
+        `Baris ${lineNum}: invoice_date "${obj.invoice_date || ""}" tidak valid.`,
       );
       continue;
     }
 
-    if (dueDate && !isValidIsoDate(dueDate)) {
+    const dueDate = parseFlexibleDateToDmy(obj.due_date, detectedOrder);
+    if (!dueDate.ok) {
       skipped++;
       errors.push(
-        `Baris ${lineNum}: due_date "${dueDate}" harus format YYYY-MM-DD.`,
+        `Baris ${lineNum}: due_date "${obj.due_date || ""}" tidak valid.`,
       );
       continue;
     }
@@ -2886,8 +2953,8 @@ const parseCSVText = (
       cust_cd: custCd,
       cust_nm: String(obj.cust_nm || "").trim(),
       no_invoice: noInvoice,
-      invoice_date: invoiceDate || null,
-      due_date: dueDate || null,
+      invoice_date: invDate.dmy,
+      due_date: dueDate.dmy,
       no_bpb: String(obj.no_bpb || "").trim() || null,
       no_faktur_pajak: String(obj.no_faktur_pajak || "").trim() || null,
       nominal: nominalCheck.value,
@@ -2955,9 +3022,14 @@ const submitBulkInvoices = async () => {
     return;
   bulkInvoice.loading = true;
   try {
+    const payloadRows = bulkInvoice.rows.map((r) => ({
+      ...r,
+      invoice_date: formatDmyDate(r.invoice_date),
+      due_date: formatDmyDate(r.due_date),
+    }));
     await $api(`/receipts/${activeReceipt.value.id}/invoices/bulk`, {
       method: "POST",
-      body: { rows: bulkInvoice.rows },
+      body: { rows: payloadRows },
     });
     showToast(`Berhasil mengimpor ${bulkInvoice.rows.length} faktur!`);
     await openDetailDialog(activeReceipt.value.id);
@@ -3180,6 +3252,7 @@ const printDoc = async () => {
   const sigUrl = r.signature_receiver_path
     ? await toDataUrlSafe(resolveAssetUrl(r.signature_receiver_path))
     : "";
+  const docCreatedAt = formatDate(r.created_at || r.createdAt);
   const printedAt = formatDate(new Date().toISOString());
   const typeLabel = receiptTypeLabel(r.receipt_type);
   const rowsForPrint = isInvoice ? detailInvoices.value : detailItems.value;
@@ -3188,7 +3261,7 @@ const printDoc = async () => {
     ? `<table><thead><tr><th>#</th><th>Tgl. Invoice</th><th>Cust Code</th><th>Customer</th><th>No. Invoice</th><th>Jatuh Tempo</th><th>No. BPB / LPB</th><th>Faktur Pajak</th><th class="num">Nominal</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((inv, i) => `<tr><td class="num">${inv.line_no ?? i + 1}</td><td class="nowrap">${escapeHtml(formatShortDate(inv.invoice_date || inv.tanggal))}</td><td class="mono nowrap">${escapeHtml(inv.cust_cd || "-")}</td><td>${escapeHtml(inv.cust_nm || "-")}</td><td class="nowrap"><strong>${escapeHtml(inv.no_invoice || "-")}</strong></td><td class="nowrap">${escapeHtml(formatShortDate(inv.due_date))}</td><td class="nowrap">${escapeHtml(inv.no_bpb || "-")}</td><td class="mono nowrap">${escapeHtml(inv.no_faktur_pajak || "-")}</td><td class="num nowrap">${escapeHtml(formatRupiah(inv.nominal, true))}</td><td>${escapeHtml(inv.note || "-")}</td><td class="nowrap">${escapeHtml(lineStatusLabel(inv.status))}</td></tr>`).join("")}</tbody></table>`
     : `<table><thead><tr><th>#</th><th>Nama Barang</th><th>Merk / Tipe</th><th>Seri / Aset</th><th class="num">Jumlah</th><th>Kondisi</th><th>Catatan</th><th>Status</th></tr></thead><tbody>${rowsForPrint.map((it, i) => `<tr><td class="num">${it.line_no ?? i + 1}</td><td><strong>${escapeHtml(it.item_name || "-")}</strong></td><td>${escapeHtml(it.brand_model || "-")}</td><td class="mono">${escapeHtml([it.serial_number, it.asset_tag].filter(Boolean).join(" / ") || "-")}</td><td class="num nowrap">${escapeHtml(`${it.qty ?? 0} ${it.unit || "UNIT"}`)}</td><td class="nowrap">${escapeHtml(conditionLabel(it.item_condition))}</td><td>${escapeHtml(it.note || "-")}</td><td class="nowrap">${escapeHtml(lineStatusLabel(it.status))}</td></tr>`).join("")}</tbody></table>`;
 
-  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(r.receipt_number || "BAST")}</title><style>@page{size:A4 landscape;margin:10mm;}*{box-sizing:border-box;}body{margin:0;font-family:Inter,system-ui,sans-serif;color:#0f172a;font-size:9pt;}.header{display:table;width:100%;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;}.header-left{display:table-cell;}.header-right{display:table-cell;text-align:right;font-size:8.5pt;}h2{margin:2px 0;font-size:12pt;}.parties{display:table;width:100%;font-size:8.5pt;margin-bottom:6px;}.parties>div{display:table-cell;}.parties>div:nth-child(2){text-align:center;}.parties>div:nth-child(3){text-align:right;}table{width:100%;border-collapse:collapse;font-size:8pt;margin-bottom:12px;}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top;}th{background:#f8fafc;color:#334155;font-weight:700;}tbody tr:nth-child(even) td{background:#fcfcfd;}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;}td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:7.6pt;}td.nowrap{white-space:nowrap;}.footer-wrap{break-inside:avoid;}.footer-table{width:100%;border:1px solid #cbd5e1;border-collapse:collapse;}.footer-table td{padding:10px 12px;vertical-align:top;}.sign-cell{width:31%;text-align:center;border-left:1px solid #e2e8f0;}.sig-img{height:56px;display:block;margin:4px auto;}.sig-space{height:56px;}.sig-name{border-top:1px solid #0f172a;padding-top:4px;font-weight:700;display:inline-block;min-width:170px;}</style></head><body><div class="header"><div class="header-left"><div style="font-weight:700;color:#334155">${escapeHtml(r.receipt_number)}</div><h2>BERITA ACARA SERAH TERIMA (${escapeHtml(typeLabel)})</h2><div>Stock Point: <strong>${escapeHtml([r.kode_spoint, r.nama_spoint_snapshot].filter(Boolean).join(" - ") || "-")}</strong> | Status: <strong>${escapeHtml(statusLabel(r.status))}</strong></div></div><div class="header-right"><div>Baris: <strong>${rowsForPrint.length}</strong></div><div>Total: <strong>${escapeHtml(formatRupiah(r.total_amount, isInvoice))}</strong></div></div></div><div class="parties"><div>Pengirim: <strong>${escapeHtml(r.sender_name || r.sender_user_id || "-")}</strong></div><div>Penerima: <strong>${escapeHtml(receiverAccountLabel(r))}</strong></div><div>Cetak: <strong>${escapeHtml(printedAt)}</strong></div></div>${tableHtml}<div class="footer-wrap"><table class="footer-table"><tr><td style="width:38%"><strong>Verifikasi</strong><br/>Kode: <strong>${escapeHtml(r.verification_code || "-")}</strong><br/>Waktu: <strong>${escapeHtml(formatDateTime(r.signed_at))}</strong>${r.note ? `<br/>Catatan: ${escapeHtml(r.note)}` : ""}</td><td class="sign-cell"><strong>Pengirim</strong><div class="sig-space"></div><div class="sig-name">${escapeHtml(r.sender_name || r.sender_user_id || "________")}</div></td><td class="sign-cell"><strong>Penerima</strong>${sigUrl ? `<img class="sig-img" src="${escapeHtml(sigUrl)}"/>` : '<div class="sig-space"></div>'}<div class="sig-name">${escapeHtml(receiverAccountLabel(r))}</div></td></tr></table></div></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(r.receipt_number || "BAST")}</title><style>@page{size:A4 landscape;margin:10mm;}*{box-sizing:border-box;}body{margin:0;font-family:Inter,system-ui,sans-serif;color:#0f172a;font-size:9pt;}.header{display:table;width:100%;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;}.header-left{display:table-cell;}.header-right{display:table-cell;text-align:right;font-size:8.5pt;}h2{margin:2px 0;font-size:12pt;}.parties{display:table;width:100%;font-size:8.5pt;margin-bottom:6px;}.parties>div{display:table-cell;}.parties>div:nth-child(2){text-align:center;}.parties>div:nth-child(3){text-align:right;}table{width:100%;border-collapse:collapse;font-size:8pt;margin-bottom:12px;}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top;}th{background:#f8fafc;color:#334155;font-weight:700;}tbody tr:nth-child(even) td{background:#fcfcfd;}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;}td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:7.6pt;}td.nowrap{white-space:nowrap;}.footer-wrap{break-inside:avoid;}.footer-table{width:100%;border:1px solid #cbd5e1;border-collapse:collapse;}.footer-table td{padding:10px 12px;vertical-align:top;}.sign-cell{width:31%;text-align:center;border-left:1px solid #e2e8f0;}.sig-img{height:56px;display:block;margin:4px auto;}.sig-space{height:56px;}.sig-name{border-top:1px solid #0f172a;padding-top:4px;font-weight:700;display:inline-block;min-width:170px;}</style></head><body><div class="header"><div class="header-left"><div style="font-weight:700;color:#334155">${escapeHtml(r.receipt_number)}</div><h2>BERITA ACARA SERAH TERIMA (${escapeHtml(typeLabel)})</h2><div>Stock Point: <strong>${escapeHtml([r.kode_spoint, r.nama_spoint_snapshot].filter(Boolean).join(" - ") || "-")}</strong> | Status: <strong>${escapeHtml(statusLabel(r.status))}</strong></div></div><div class="header-right"><div>Tgl. Dokumen: <strong>${escapeHtml(docCreatedAt)}</strong></div><div>Baris: <strong>${rowsForPrint.length}</strong></div><div>Total: <strong>${escapeHtml(formatRupiah(r.total_amount, isInvoice))}</strong></div></div></div><div class="parties"><div>Pengirim: <strong>${escapeHtml(r.sender_name || r.sender_user_id || "-")}</strong></div><div>Penerima: <strong>${escapeHtml(receiverAccountLabel(r))}</strong></div><div>Cetak: <strong>${escapeHtml(printedAt)}</strong></div></div>${tableHtml}<div class="footer-wrap"><table class="footer-table"><tr><td style="width:38%"><strong>Verifikasi</strong><br/>Kode: <strong>${escapeHtml(r.verification_code || "-")}</strong><br/>Waktu: <strong>${escapeHtml(formatDateTime(r.signed_at))}</strong>${r.note ? `<br/>Catatan: ${escapeHtml(r.note)}` : ""}</td><td class="sign-cell"><strong>Pengirim</strong><div class="sig-space"></div><div class="sig-name">${escapeHtml(r.sender_name || r.sender_user_id || "________")}</div></td><td class="sign-cell"><strong>Penerima</strong>${sigUrl ? `<img class="sig-img" src="${escapeHtml(sigUrl)}"/>` : '<div class="sig-space"></div>'}<div class="sig-name">${escapeHtml(receiverAccountLabel(r))}</div></td></tr></table></div></body></html>`;
 
   const iframe = document.createElement("iframe");
   iframe.style.cssText =
