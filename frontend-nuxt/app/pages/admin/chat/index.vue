@@ -654,7 +654,7 @@ definePageMeta({
 
 const { $api } = useNuxtApp()
 const config = useRuntimeConfig()
-const apiBaseRaw = String((config.public as any)?.apiBase || 'http://localhost:8090')
+const apiBaseRaw = String((config.public as any)?.apiBase || 'http://localhost:8090').trim()
 const socketOrigin = apiBaseRaw.replace(/\/api\/?$/, '')
 
 const { setTotalUnread, playNotificationSound } = useChatUnread()
@@ -1293,6 +1293,7 @@ const cycleNextMention = async () => {
 }
 
 const loadCurrentUser = () => {
+  if (!import.meta.client) return
   try {
     const raw = localStorage.getItem('user_data')
     if (!raw) return
@@ -1413,7 +1414,6 @@ const selectRoom = async (
     messages.value = Array.isArray(res?.data) ? res.data.filter((m: any) => m && m.id != null) : []
     await scrollToBottom()
 
-    // Penting: jangan hapus unread_mention_* saat room dibuka; biarkan badge @Tag muncul sampai diklik
     if (mergedIds.length === 0 && roomMentionCount(targetRoom) === 0) {
       await $api(`/chat/rooms/${roomId}/read`, { method: 'POST' }).catch(() => null)
       if (targetRoom) {
@@ -1647,14 +1647,46 @@ const kickMember = async (targetUserId: string) => {
   }
 }
 
+const resolveSocketTarget = () => {
+  const explicitSocketUrl = String((config.public as any)?.socketUrl || '').trim()
+  if (/^https?:\/\//i.test(explicitSocketUrl)) {
+    return explicitSocketUrl.replace(/\/+$/, '')
+  }
+
+  if (/^https?:\/\//i.test(apiBaseRaw)) {
+    return apiBaseRaw.replace(/\/api\/?$/, '')
+  }
+
+  if (typeof window !== 'undefined' && window.location) {
+    return `${window.location.protocol}//${window.location.hostname}:8090`
+  }
+
+  return 'http://127.0.0.1:8090'
+}
+
 const initSocket = () => {
+  if (!import.meta.client) return
+
+  if (socket) {
+    socket.removeAllListeners()
+    socket.disconnect()
+    socket = null
+  }
+
   const token =
     localStorage.getItem('auth_token') ||
     localStorage.getItem('access_token') ||
     localStorage.getItem('token') ||
     ''
 
-  socket = io(socketOrigin, {
+  const target = resolveSocketTarget()
+
+  socket = io(target, {
+    path: '/socket.io/',
+    transports: ['websocket', 'polling'],
+    reconnection: true,
+    reconnectionAttempts: 10,
+    reconnectionDelay: 1000,
     auth: token ? { token } : undefined
   })
 
@@ -1663,6 +1695,10 @@ const initSocket = () => {
       socket?.emit('auth:identify', { user_id: currentUser.value.id })
     }
     socket?.emit('chat:join_rooms')
+  })
+
+  socket.on('connect_error', (err) => {
+    console.warn('[chat-socket] connect_error:', err?.message || err)
   })
 
   socket.on('presence:snapshot', (ids: string[]) => {
@@ -1829,6 +1865,7 @@ onBeforeUnmount(() => {
   if (typingTimer) clearTimeout(typingTimer)
   if (highlightTimer) clearTimeout(highlightTimer)
   clearPendingImage()
+  socket?.removeAllListeners()
   socket?.disconnect()
   socket = null
 })
