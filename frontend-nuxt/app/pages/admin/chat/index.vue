@@ -532,17 +532,23 @@
       </v-card>
     </v-dialog>
 
-    <!-- DIALOG TAMBAH ANGGOTA GRUP (+ ADD ALL) -->
+    <!-- DIALOG TAMBAH ANGGOTA GRUP (+ ADD ALL, HANYA NON-ANGGOTA) -->
     <v-dialog v-model="addMemberDialog.show" max-width="460" scroll-strategy="none" teleport="body" persistent>
       <v-card class="rounded-2xl pa-5 elevation-4">
         <div class="d-flex justify-space-between align-center mb-3">
-          <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Tambah Anggota Grup</h3>
+          <div>
+            <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Tambah Anggota Grup</h3>
+            <div class="text-caption text-slate-500">
+              {{ availableUsersForGroup.length }} user belum menjadi anggota
+            </div>
+          </div>
           <v-btn
             size="x-small"
             variant="tonal"
             color="amber-darken-4"
             prepend-icon="mdi-account-multiple-plus-outline"
             class="text-none font-weight-bold rounded-lg"
+            :disabled="!availableUsersForGroup.length"
             :loading="addMemberDialog.saving"
             @click="submitAddAllMembers"
           >
@@ -552,10 +558,11 @@
 
         <v-autocomplete
           v-model="addMemberDialog.memberIds"
-          :items="selectableUsers"
+          :items="availableUsersForGroup"
           item-title="label"
           item-value="id"
-          label="Pilih User"
+          :label="availableUsersForGroup.length ? 'Pilih User' : 'Semua user sudah menjadi anggota'"
+          :disabled="!availableUsersForGroup.length"
           variant="outlined"
           density="comfortable"
           multiple
@@ -568,6 +575,7 @@
           <v-btn
             color="indigo-darken-2"
             class="text-none font-weight-bold rounded-xl px-5"
+            :disabled="!addMemberDialog.memberIds.length"
             :loading="addMemberDialog.saving"
             @click="submitAddMembers"
           >
@@ -577,10 +585,10 @@
       </v-card>
     </v-dialog>
 
-    <!-- DIALOG KELOLA ANGGOTA & KICK USER -->
+    <!-- DIALOG KELOLA ANGGOTA, SEARCH & KICK USER -->
     <v-dialog
       v-model="manageMembersDialog.show"
-      max-width="480"
+      max-width="520"
       scroll-strategy="none"
       teleport="body"
       z-index="4000"
@@ -589,35 +597,78 @@
         <div class="d-flex justify-space-between align-center mb-3">
           <div>
             <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Anggota Grup</h3>
-            <div class="text-caption text-slate-500">{{ activeRoomMembers.length }} anggota aktif</div>
+            <div class="text-caption text-slate-500">
+              {{ activeRoomMembers.length }} anggota aktif ·
+              <span class="text-success font-weight-semibold">{{ activeRoomOnlineCount }} online</span>
+            </div>
           </div>
           <v-btn icon="mdi-close" size="small" variant="text" @click="manageMembersDialog.show = false" />
         </div>
 
-        <div v-if="!activeRoomMembers.length" class="py-4 text-center text-caption text-slate-500">
-          Data anggota belum tersedia.
+        <div class="d-flex align-center mb-3" style="gap: 8px;">
+          <v-text-field
+            v-model="memberSearch"
+            prepend-inner-icon="mdi-magnify"
+            placeholder="Cari nama, email, atau SP untuk kick..."
+            variant="outlined"
+            density="compact"
+            hide-details
+            clearable
+            class="flex-grow-1"
+          />
+          <v-btn
+            size="small"
+            :variant="memberOnlineOnly ? 'flat' : 'tonal'"
+            :color="memberOnlineOnly ? 'success' : 'slate'"
+            prepend-icon="mdi-circle"
+            class="text-none font-weight-bold rounded-lg flex-shrink-0"
+            @click="memberOnlineOnly = !memberOnlineOnly"
+          >
+            Online ({{ activeRoomOnlineCount }})
+          </v-btn>
+        </div>
+
+        <div v-if="!filteredRoomMembers.length" class="py-5 text-center text-caption text-slate-500">
+          {{ memberSearch || memberOnlineOnly ? 'Tidak ada anggota yang cocok dengan filter.' : 'Data anggota belum tersedia.' }}
         </div>
 
         <div v-else class="member-manage-list">
           <div
-            v-for="(member, idx) in activeRoomMembers"
+            v-for="(member, idx) in filteredRoomMembers"
             :key="member?.memberKey ?? idx"
             class="member-manage-row"
+            :class="{ 'is-online': member.isOnline }"
           >
-            <div class="min-w-0">
-              <div class="text-caption font-weight-bold text-slate-900 text-truncate">
-                {{ member.name || member.email || 'Anggota' }}
-                <v-chip
-                  v-if="member.role === 'ADMIN'"
-                  size="x-small"
-                  color="indigo-darken-2"
-                  variant="tonal"
-                  class="ml-1"
-                >
-                  ADMIN
-                </v-chip>
+            <div class="d-flex align-center min-w-0" style="gap: 10px;">
+              <div class="avatar-wrap">
+                <v-avatar size="34" :color="member.isOnline ? 'indigo-darken-2' : 'slate-300'" variant="flat">
+                  <span class="text-xxs font-weight-bold text-white">
+                    {{ initials(member.name || member.email) }}
+                  </span>
+                </v-avatar>
+                <span class="online-dot sm" :class="{ 'is-online': member.isOnline }" />
               </div>
-              <div class="text-xxs text-slate-500 text-truncate">{{ member.email }}</div>
+
+              <div class="min-w-0">
+                <div class="d-flex align-center flex-wrap" style="gap: 5px;">
+                  <span class="text-caption font-weight-bold text-slate-900 text-truncate">
+                    {{ member.name || member.email || 'Anggota' }}
+                  </span>
+                  <v-chip
+                    v-if="member.role === 'ADMIN'"
+                    size="x-small"
+                    color="indigo-darken-2"
+                    variant="tonal"
+                  >
+                    ADMIN
+                  </v-chip>
+                  <span v-if="member.isOnline" class="online-pill">Online</span>
+                </div>
+                <div class="text-xxs text-slate-500 text-truncate">
+                  {{ member.email }}
+                  <span v-if="member.kode_spoint"> · {{ member.kode_spoint }}</span>
+                </div>
+              </div>
             </div>
 
             <v-btn
@@ -666,6 +717,8 @@ const activeRoomId = ref<string | null>(null)
 const messages = ref<any[]>([])
 const draftMessage = ref('')
 const roomSearch = ref('')
+const memberSearch = ref('')
+const memberOnlineOnly = ref(false)
 const loadingRooms = ref(false)
 const loadingMessages = ref(false)
 const sendingMessage = ref(false)
@@ -760,15 +813,59 @@ const roomMentionCount = (room: any): number => {
 }
 
 const activeRoom = computed(() => rooms.value.find((r) => r && r.id === activeRoomId.value) || null)
+
 const activeRoomMembers = computed(() => {
   const raw = activeRoom.value?.members
   if (!Array.isArray(raw)) return []
   return raw
     .filter((m: any) => m && (m.user_id != null || m.id != null))
-    .map((m: any) => ({
-      ...m,
-      memberKey: String(m.user_id ?? m.id)
-    }))
+    .map((m: any) => {
+      const memberKey = String(m.user_id ?? m.id)
+      const isOnline =
+        onlineUserIds.value.has(memberKey) ||
+        (currentUser.value.id != null && memberKey === String(currentUser.value.id))
+      return {
+        ...m,
+        memberKey,
+        isOnline
+      }
+    })
+})
+
+const activeRoomMemberIds = computed(() =>
+  new Set(activeRoomMembers.value.map((m: any) => String(m.memberKey)))
+)
+
+const availableUsersForGroup = computed(() => {
+  const existingIds = activeRoomMemberIds.value
+  const myId = currentUser.value.id != null ? String(currentUser.value.id) : null
+  return users.value.filter((u) => {
+    if (!u || u.id == null) return false
+    const uid = String(u.id)
+    if (myId && uid === myId) return false
+    return !existingIds.has(uid)
+  })
+})
+
+const activeRoomOnlineCount = computed(() =>
+  activeRoomMembers.value.filter((m: any) => m.isOnline).length
+)
+
+const filteredRoomMembers = computed(() => {
+  const q = memberSearch.value.trim().toLowerCase()
+  return activeRoomMembers.value
+    .filter((m: any) => {
+      if (memberOnlineOnly.value && !m.isOnline) return false
+      if (!q) return true
+      const hay = `${m.name || ''} ${m.email || ''} ${m.kode_spoint || ''} ${m.role || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+    .sort((a: any, b: any) => {
+      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1
+      if (a.role === 'ADMIN' && b.role !== 'ADMIN') return -1
+      if (a.role !== 'ADMIN' && b.role === 'ADMIN') return 1
+      return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''))
+    })
 })
 
 const activeMentionCount = computed(() => {
@@ -1115,7 +1212,7 @@ const activeRoomSubtitle = computed(() => {
   if (!r) return ''
   if (r.room_type === 'GROUP') {
     const count = activeRoomMembers.value.length
-    const onlineInGroup = activeRoomMembers.value.filter((m: any) => onlineUserIds.value.has(m.memberKey)).length
+    const onlineInGroup = activeRoomOnlineCount.value
     return `${count} anggota · ${onlineInGroup} online`
   }
   return isDirectPeerOnline(r) ? 'Online' : 'Offline'
@@ -1572,9 +1669,10 @@ const createConversation = async () => {
   }
 }
 
-const openAddMemberDialog = () => {
+const openAddMemberDialog = async () => {
   manageMembersDialog.show = false
   addMemberDialog.memberIds = []
+  await fetchUsers()
   addMemberDialog.show = true
 }
 
@@ -1583,18 +1681,29 @@ const openManageMembersDialog = async () => {
   newChatDialog.show = false
   addMemberDialog.show = false
   manageMembersDialog.kickingId = null
+  memberSearch.value = ''
+  memberOnlineOnly.value = false
+  await $api('/chat/online', { method: 'GET' })
+    .then((res: any) => {
+      onlineUserIds.value = new Set((res?.data || []).filter((id: any) => id != null).map(String))
+    })
+    .catch(() => null)
   manageMembersDialog.show = false
   await nextTick()
   manageMembersDialog.show = true
 }
 
 const submitAddMembers = async () => {
-  if (!activeRoomId.value || !addMemberDialog.memberIds.length) return
+  const allowedIds = new Set(availableUsersForGroup.value.map((u) => String(u.id)))
+  const cleanIds = addMemberDialog.memberIds.map(String).filter((id) => allowedIds.has(id))
+  if (!activeRoomId.value || !cleanIds.length) {
+    return notify('Pilih minimal 1 user yang belum menjadi anggota', 'warning')
+  }
   addMemberDialog.saving = true
   try {
     await $api(`/chat/rooms/${activeRoomId.value}/members`, {
       method: 'POST',
-      body: { member_ids: addMemberDialog.memberIds }
+      body: { member_ids: cleanIds }
     })
     addMemberDialog.show = false
     notify('Anggota grup berhasil ditambahkan')
@@ -1607,15 +1716,18 @@ const submitAddMembers = async () => {
 }
 
 const submitAddAllMembers = async () => {
-  if (!activeRoomId.value) return
+  const ids = availableUsersForGroup.value.map((u) => String(u.id))
+  if (!activeRoomId.value || !ids.length) {
+    return notify('Semua user sudah menjadi anggota grup', 'info')
+  }
   addMemberDialog.saving = true
   try {
     await $api(`/chat/rooms/${activeRoomId.value}/members`, {
       method: 'POST',
-      body: { add_all: true }
+      body: { member_ids: ids }
     })
     addMemberDialog.show = false
-    notify('Semua user chat berhasil ditambahkan ke grup')
+    notify(`${ids.length} user berhasil ditambahkan ke grup`)
     await fetchRooms()
   } catch (err: any) {
     notify(err?.data?.message || 'Gagal menambah semua anggota', 'error')
@@ -1937,6 +2049,11 @@ onBeforeUnmount(() => {
   border: 2px solid #ffffff;
 }
 
+.online-dot.sm {
+  width: 9px;
+  height: 9px;
+}
+
 .online-dot.is-online {
   background: #16a34a;
 }
@@ -2188,6 +2305,20 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   border: 1px solid #f1f5f9;
   background: #f8fafc;
+}
+
+.member-manage-row.is-online {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.online-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .text-xxs {
