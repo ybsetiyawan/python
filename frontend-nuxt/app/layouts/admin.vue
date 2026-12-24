@@ -296,6 +296,7 @@ const exportLoading = ref(false);
 
 const router = useRouter();
 const route = useRoute();
+const nuxtApp = useNuxtApp();
 const config = useRuntimeConfig();
 const { mdAndUp } = useDisplay();
 const isDesktop = computed(() => mdAndUp.value);
@@ -307,7 +308,9 @@ const {
   setSoundEnabled,
   loadSoundPref,
   unlockAudio,
+  requestNotificationPermission,
   playNotificationSound,
+  notifyIncomingMessage,
   refreshUnread
 } = useChatUnread();
 
@@ -353,6 +356,8 @@ const toggleSound = () => {
   const next = !soundEnabled.value;
   setSoundEnabled(next);
   if (next) {
+    unlockAudio();
+    requestNotificationPermission();
     playNotificationSound(true);
     notify("Suara notifikasi chat aktif", "info");
   } else {
@@ -381,8 +386,9 @@ watch(globalSearchQuery, async (newQuery) => {
   }
 
   try {
-    const { $api } = useNuxtApp();
-    const res: any = await $api(`/workspace/search?q=${encodeURIComponent(newQuery.trim())}`).catch(() => null);
+    const api = (nuxtApp as any)?.$api;
+    if (typeof api !== "function") return;
+    const res: any = await api(`/workspace/search?q=${encodeURIComponent(newQuery.trim())}`).catch(() => null);
 
     const rawData = res?.data || res?.results || res || [];
     const list = Array.isArray(rawData) ? rawData : (rawData.data || []);
@@ -414,8 +420,9 @@ const currentMenuTitle = computed(() => {
 
 const fetchSidebarMenus = async () => {
   try {
-    const { $api } = useNuxtApp();
-    const res: any = await $api("/auth/menus", { method: "GET" });
+    const api = (nuxtApp as any)?.$api;
+    if (typeof api !== "function") return;
+    const res: any = await api("/auth/menus", { method: "GET" });
     const menuList = res?.data || res;
 
     if (Array.isArray(menuList)) {
@@ -456,24 +463,56 @@ function handleMenuClick(menu: any) {
   }
 }
 
-const initChatBadgeSocket = () => {
-  if (!userId.value || !canChats.value) return;
+const resolveSocketTarget = () => {
+  const explicitSocketUrl = String((config.public as any)?.socketUrl || "").trim();
+  if (/^https?:\/\//i.test(explicitSocketUrl)) {
+    return explicitSocketUrl.replace(/\/+$/, "");
+  }
 
-  const apiBaseRaw = String((config.public as any)?.apiBase || "http://localhost:8090");
-  const socketOrigin = apiBaseRaw.replace(/\/api\/?$/, "");
+  const apiBaseRaw = String((config.public as any)?.apiBase || "").trim();
+  if (/^https?:\/\//i.test(apiBaseRaw)) {
+    return apiBaseRaw.replace(/\/api\/?$/, "");
+  }
+
+  if (typeof window !== "undefined" && window.location) {
+    return `${window.location.protocol}//${window.location.hostname}:8090`;
+  }
+
+  return "http://127.0.0.1:8090";
+};
+
+const initChatBadgeSocket = () => {
+  if (!import.meta.client || !userId.value || !canChats.value) return;
+
+  if (chatBadgeSocket) {
+    chatBadgeSocket.removeAllListeners();
+    chatBadgeSocket.disconnect();
+    chatBadgeSocket = null;
+  }
+
+  const target = resolveSocketTarget();
   const token =
     localStorage.getItem("auth_token") ||
     localStorage.getItem("access_token") ||
     localStorage.getItem("token") ||
     "";
 
-  chatBadgeSocket = io(socketOrigin, {
+  chatBadgeSocket = io(target, {
+    path: "/socket.io/",
     auth: token ? { token } : undefined,
-    transports: ["websocket", "polling"]
+    transports: ["websocket", "polling"],
+    reconnection: true,
+    reconnectionAttempts: 10,
+    reconnectionDelay: 1000
   });
 
   chatBadgeSocket.on("connect", () => {
     chatBadgeSocket?.emit("auth:identify", { user_id: userId.value });
+    chatBadgeSocket?.emit("chat:join_rooms");
+  });
+
+  chatBadgeSocket.on("connect_error", (err) => {
+    console.warn("[layout-socket] connect_error:", err?.message || err);
   });
 
   chatBadgeSocket.on("message:new", (msg: any) => {
@@ -481,13 +520,53 @@ const initChatBadgeSocket = () => {
     if (!fromOther) return;
 
     const notInChat = !route.path.startsWith("/admin/chat");
+    const sender = msg?.sender_name || msg?.sender_email || "Pesan baru";
+    const bodyText = msg?.body || (msg?.attachment_name ? `[Gambar] ${msg.attachment_name}` : "Mengirim pesan");
+
     if (notInChat) {
       totalUnread.value += 1;
-      playNotificationSound();
+      notify(`Pesan baru dari ${sender}`, "info");
+      notifyIncomingMessage({
+        title: `EDPSBY Chat · ${sender}`,
+        body: bodyText,
+        forceSound: true,
+        onClick: () => router.push("/admin/chat")
+      });
       scheduleUnreadRefresh();
     } else if (document.hidden) {
-      playNotificationSound();
+      notifyIncomingMessage({
+        title: `EDPSBY Chat · ${sender}`,
+        body: bodyText,
+        onClick: () => router.push("/admin/chat")
+      });
     }
+  });
+
+  chatBadgeSocket.on("mention:new", (payload: any) => {
+    if (!payload?.room_id || String(payload.sender_id) === String(userId.value)) return;
+    const notInChat = !route.path.startsWith("/admin/chat");
+    const sender = payload?.sender_name || "Seseorang";
+    const targetLabel = payload?.mention_all ? "@all" : "Anda";
+
+    if (notInChat || document.hidden) {
+      notify(`${sender} men-tag ${targetLabel} di chat`, "warning");
+      notifyIncomingMessage({
+        title: `Mention di EDPSBY Chat`,
+        body: `${sender} men-tag ${targetLabel}`,
+        forceSound: true,
+        onClick: () => router.push("/admin/chat")
+      });
+      scheduleUnreadRefresh();
+    }
+  });
+
+  chatBadgeSocket.on("room:created", () => {
+    chatBadgeSocket?.emit("chat:join_rooms");
+    scheduleUnreadRefresh();
+  });
+
+  chatBadgeSocket.on("room:members_updated", () => {
+    scheduleUnreadRefresh();
   });
 
   chatBadgeSocket.on("room:read", ({ user_id }: any) => {
@@ -501,10 +580,15 @@ const handleMenuUpdate = () => {
   fetchSidebarMenus();
 };
 
+const handleFirstInteraction = () => {
+  unlockAudio();
+  requestNotificationPermission();
+};
+
 onMounted(async () => {
   loadSoundPref();
-  window.addEventListener("pointerdown", unlockAudio, { passive: true });
-  window.addEventListener("keydown", unlockAudio, { passive: true });
+  window.addEventListener("pointerdown", handleFirstInteraction, { passive: true, once: true });
+  window.addEventListener("keydown", handleFirstInteraction, { passive: true, once: true });
 
   try {
     const savedRail = localStorage.getItem("edpsby_sidebar_rail");
@@ -526,10 +610,10 @@ onMounted(async () => {
   }
 
   // Fallback cek /chat/me bila user_data lama belum punya can_chats
-  if (userId.value && !canChats.value) {
+  const api = (nuxtApp as any)?.$api;
+  if (userId.value && !canChats.value && typeof api === "function") {
     try {
-      const { $api } = useNuxtApp();
-      const meRes: any = await $api("/chat/me", { method: "GET" }).catch(() => null);
+      const meRes: any = await api("/chat/me", { method: "GET" }).catch(() => null);
       if (meRes?.data?.can_chats) canChats.value = true;
     } catch {}
   }
@@ -544,9 +628,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (unreadRefreshTimer) clearTimeout(unreadRefreshTimer);
-  window.removeEventListener("pointerdown", unlockAudio);
-  window.removeEventListener("keydown", unlockAudio);
+  window.removeEventListener("pointerdown", handleFirstInteraction);
+  window.removeEventListener("keydown", handleFirstInteraction);
   window.removeEventListener("menu-access-updated", handleMenuUpdate);
+  chatBadgeSocket?.removeAllListeners();
   chatBadgeSocket?.disconnect();
   chatBadgeSocket = null;
 });
@@ -580,8 +665,8 @@ async function exportExcel() {
   exportLoading.value = true;
 
   try {
-    const { $api } = useNuxtApp();
-    const blob: Blob = await $api(
+    const api = (nuxtApp as any)?.$api;
+    const blob: Blob = await api(
       `/ocr/export?password=${encodeURIComponent(exportPassword.value)}`,
       { method: "GET", responseType: "blob" },
     );
