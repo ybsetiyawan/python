@@ -308,3 +308,29 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_room_type
   ADD COLUMN IF NOT EXISTS can_create_group boolean NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS idx_users_can_chats ON users (can_chats) WHERE COALESCE(is_deleted, false) = false;
+
+
+
+22/12/2026
+
+ALTER TABLE public.chat_messages
+  ADD COLUMN IF NOT EXISTS mention_all boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS mentions jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS public.chat_message_mentions (
+  id uuid NOT NULL,
+  room_id uuid NOT NULL REFERENCES public.chat_rooms(id) ON DELETE CASCADE,
+  message_id uuid NOT NULL REFERENCES public.chat_messages(id) ON DELETE CASCADE,
+  mentioned_user_id uuid NOT NULL,
+  is_mention_all boolean NOT NULL DEFAULT false,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (message_id, mentioned_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_msg_mentions_room_user_time
+  ON public.chat_message_mentions (room_id, mentioned_user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_room_mention_all
+  ON public.chat_messages (room_id, created_at DESC)
+  WHERE mention_all = true;

@@ -166,10 +166,25 @@ io.on("connection", (socket) => {
     if (!userId) return;
     try {
       const rooms = await chatRepo.listUserRooms(userId);
+      const allowedRoomIds = new Set(rooms.map((r) => `room:${r.id}`));
+
+      // Keluar dari room lama yang sudah tidak diikuti (mis. setelah di-kick)
+      for (const roomName of socket.rooms) {
+        if (roomName.startsWith("room:") && !allowedRoomIds.has(roomName)) {
+          socket.leave(roomName);
+        }
+      }
+
       rooms.forEach((r) => socket.join(`room:${r.id}`));
     } catch (err) {
       console.error("Gagal join chat rooms:", err);
     }
+  });
+
+  socket.on("chat:leave_room", (payload) => {
+    const roomId = typeof payload === "string" ? payload : payload?.room_id || payload?.roomId;
+    if (!roomId) return;
+    socket.leave(`room:${roomId}`);
   });
 
   socket.on("chat:typing", async ({ roomId, isTyping }) => {
@@ -191,12 +206,46 @@ io.on("connection", (socket) => {
       return;
     }
     try {
-      const { roomId, body, attachment } = payload || {};
-      const message = await chatRepo.createMessage(roomId, userId, { body, attachment });
+      const {
+        roomId,
+        body,
+        attachment,
+        mentions,
+        mentioned_user_ids,
+        mention_all
+      } = payload || {};
+
+      const rawMentions = Array.isArray(mentions) && mentions.length
+        ? mentions
+        : (Array.isArray(mentioned_user_ids) ? mentioned_user_ids : []);
+
+      const message = await chatRepo.createMessage(roomId, userId, {
+        body,
+        attachment,
+        mentions: rawMentions,
+        mention_all: Boolean(mention_all)
+      });
+
       const memberIds = await chatRepo.getRoomMemberIds(roomId);
-      memberIds.forEach((uid) => {
+      Array.from(new Set(memberIds.map(String))).forEach((uid) => {
         io.to(`user:${uid}`).emit("message:new", message);
       });
+
+      if (Array.isArray(message.mentioned_user_ids) && message.mentioned_user_ids.length) {
+        const mentionPayload = {
+          room_id: roomId,
+          message_id: message.id,
+          sender_id: message.sender_id,
+          sender_name: message.sender_name,
+          mention_all: Boolean(message.mention_all),
+          body: message.body,
+          created_at: message.created_at
+        };
+        Array.from(new Set(message.mentioned_user_ids.map(String))).forEach((uid) => {
+          io.to(`user:${uid}`).emit("mention:new", mentionPayload);
+        });
+      }
+
       if (typeof ack === "function") ack({ success: true, data: message });
     } catch (err) {
       if (typeof ack === "function") ack({ success: false, message: err.message });
@@ -212,8 +261,14 @@ io.on("connection", (socket) => {
     try {
       const receipt = await chatRepo.markRoomRead(roomId, userId);
       const memberIds = await chatRepo.getRoomMemberIds(roomId);
-      memberIds.forEach((uid) => {
+      Array.from(new Set(memberIds.map(String))).forEach((uid) => {
         io.to(`user:${uid}`).emit("room:read", receipt);
+      });
+      io.to(`user:${userId}`).emit("mention:read", {
+        room_id: roomId,
+        unread_mention_ids: [],
+        unread_mention_count: 0,
+        first_unread_mention_id: null
       });
       if (typeof ack === "function") ack({ success: true, data: receipt });
     } catch (err) {

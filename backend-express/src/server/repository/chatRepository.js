@@ -90,6 +90,43 @@ async function getRoomMemberIds(roomId) {
   return rows.map((r) => r.user_id);
 }
 
+async function resolveMentionTargets(client, roomId, senderId, rawMentions = [], mentionAll = false, body = '') {
+  const { rows: members } = await client.query(
+    `SELECT crm.user_id, u.name
+     FROM chat_room_members crm
+     JOIN users u ON u.id = crm.user_id
+     WHERE crm.room_id = $1
+       AND COALESCE(u.is_deleted, false) = false`,
+    [roomId]
+  );
+
+  const memberMap = new Map(members.map((m) => [String(m.user_id), m.name]));
+  const isAll = Boolean(mentionAll) || /(^|\s)@(all|everyone)\b/i.test(String(body || ''));
+
+  let targetIds = [];
+  if (isAll) {
+    targetIds = members
+      .map((m) => String(m.user_id))
+      .filter((uid) => uid !== String(senderId));
+  } else {
+    const cleanIds = Array.from(
+      new Set(
+        (Array.isArray(rawMentions) ? rawMentions : [])
+          .map((x) => String(x?.user_id ?? x ?? '').trim())
+          .filter(Boolean)
+      )
+    );
+    targetIds = cleanIds.filter((uid) => memberMap.has(uid) && uid !== String(senderId));
+  }
+
+  const mentionsJson = targetIds.map((uid) => ({
+    user_id: uid,
+    name: memberMap.get(uid) || null
+  }));
+
+  return { isAll, targetIds, mentionsJson };
+}
+
 async function getOrCreateDirectRoom(actorUserId, targetUserId) {
   await assertCanChat(actorUserId);
   const target = await getUserChatAccess(targetUserId);
@@ -240,6 +277,35 @@ async function listUserRooms(userId) {
           AND (m.last_read_at IS NULL OR msg.created_at > m.last_read_at)
       ), 0) AS unread_count,
       COALESCE((
+        SELECT COUNT(*)::int
+        FROM chat_message_mentions cmm
+        JOIN chat_messages msg ON msg.id = cmm.message_id
+        WHERE cmm.room_id = r.id
+          AND cmm.mentioned_user_id = $1
+          AND msg.sender_id <> $1
+          AND (m.last_read_at IS NULL OR msg.created_at > m.last_read_at)
+      ), 0) AS unread_mention_count,
+      COALESCE((
+        SELECT array_agg(cmm.message_id ORDER BY msg.created_at ASC, msg.id ASC)
+        FROM chat_message_mentions cmm
+        JOIN chat_messages msg ON msg.id = cmm.message_id
+        WHERE cmm.room_id = r.id
+          AND cmm.mentioned_user_id = $1
+          AND msg.sender_id <> $1
+          AND (m.last_read_at IS NULL OR msg.created_at > m.last_read_at)
+      ), ARRAY[]::uuid[]) AS unread_mention_ids,
+      (
+        SELECT cmm.message_id
+        FROM chat_message_mentions cmm
+        JOIN chat_messages msg ON msg.id = cmm.message_id
+        WHERE cmm.room_id = r.id
+          AND cmm.mentioned_user_id = $1
+          AND msg.sender_id <> $1
+          AND (m.last_read_at IS NULL OR msg.created_at > m.last_read_at)
+        ORDER BY msg.created_at ASC, msg.id ASC
+        LIMIT 1
+      ) AS first_unread_mention_id,
+      COALESCE((
         SELECT json_agg(
           json_build_object(
             'user_id', u.id,
@@ -276,7 +342,7 @@ async function getRoomMessages(roomId, userId, { before, limit = 40 } = {}) {
   }
 
   const safeLimit = Math.min(Math.max(Number(limit) || 40, 1), 100);
-  const params = [roomId];
+  const params = [roomId, userId];
   let cursorSql = '';
 
   if (before) {
@@ -300,6 +366,17 @@ async function getRoomMessages(roomId, userId, { before, limit = 40 } = {}) {
       msg.attachment_name,
       msg.attachment_mime,
       msg.attachment_size,
+      msg.mention_all,
+      COALESCE(msg.mentions, '[]'::jsonb) AS mentions,
+      (
+        msg.sender_id <> $2 AND (
+          msg.mention_all = true
+          OR EXISTS (
+            SELECT 1 FROM chat_message_mentions cmm
+            WHERE cmm.message_id = msg.id AND cmm.mentioned_user_id = $2
+          )
+        )
+      ) AS is_mentioned_me,
       msg.created_at
     FROM chat_messages msg
     LEFT JOIN users u ON u.id = msg.sender_id
@@ -314,12 +391,122 @@ async function getRoomMessages(roomId, userId, { before, limit = 40 } = {}) {
   return rows.reverse();
 }
 
+async function getRoomMessagesAround(roomId, userId, aroundMessageId, { limit = 40 } = {}) {
+  await assertCanChat(userId);
+
+  const allowed = await isRoomMember(roomId, userId);
+  if (!allowed) {
+    throw new Error('FORBIDDEN_ROOM');
+  }
+
+  const safeLimit = Math.min(Math.max(Number(limit) || 40, 10), 100);
+  const half = Math.floor(safeLimit / 2);
+
+  const { rows: anchorRows } = await pool.query(
+    `SELECT id, created_at
+     FROM chat_messages
+     WHERE id = $1 AND room_id = $2`,
+    [aroundMessageId, roomId]
+  );
+
+  if (!anchorRows.length) {
+    return getRoomMessages(roomId, userId, { limit: safeLimit });
+  }
+
+  const anchor = anchorRows[0];
+
+  const selectCols = `
+    SELECT
+      msg.id,
+      msg.room_id,
+      msg.sender_id,
+      u.name AS sender_name,
+      u.email AS sender_email,
+      msg.body,
+      msg.message_type,
+      msg.attachment_url,
+      msg.attachment_name,
+      msg.attachment_mime,
+      msg.attachment_size,
+      msg.mention_all,
+      COALESCE(msg.mentions, '[]'::jsonb) AS mentions,
+      (
+        msg.sender_id <> $2 AND (
+          msg.mention_all = true
+          OR EXISTS (
+            SELECT 1 FROM chat_message_mentions cmm
+            WHERE cmm.message_id = msg.id AND cmm.mentioned_user_id = $2
+          )
+        )
+      ) AS is_mentioned_me,
+      msg.created_at
+    FROM chat_messages msg
+    LEFT JOIN users u ON u.id = msg.sender_id
+  `;
+
+  const olderRes = await pool.query(
+    `
+    ${selectCols}
+    WHERE msg.room_id = $1
+      AND (msg.created_at < $3 OR (msg.created_at = $3 AND msg.id < $4))
+    ORDER BY msg.created_at DESC, msg.id DESC
+    LIMIT $5
+    `,
+    [roomId, userId, anchor.created_at, anchor.id, half]
+  );
+
+  const anchorAndNewerRes = await pool.query(
+    `
+    ${selectCols}
+    WHERE msg.room_id = $1
+      AND (msg.created_at > $3 OR (msg.created_at = $3 AND msg.id >= $4))
+    ORDER BY msg.created_at ASC, msg.id ASC
+    LIMIT $5
+    `,
+    [roomId, userId, anchor.created_at, anchor.id, safeLimit - olderRes.rows.length]
+  );
+
+  const older = olderRes.rows.reverse();
+  const newer = anchorAndNewerRes.rows;
+
+  const mapById = new Map();
+  for (const row of [...older, ...newer]) {
+    mapById.set(String(row.id), row);
+  }
+  return Array.from(mapById.values());
+}
+
+async function getUnreadMentionIds(roomId, userId) {
+  await assertCanChat(userId);
+  const allowed = await isRoomMember(roomId, userId);
+  if (!allowed) throw new Error('FORBIDDEN_ROOM');
+
+  const { rows } = await pool.query(
+    `
+    SELECT cmm.message_id
+    FROM chat_message_mentions cmm
+    JOIN chat_messages msg ON msg.id = cmm.message_id
+    JOIN chat_room_members m ON m.room_id = cmm.room_id AND m.user_id = $2
+    WHERE cmm.room_id = $1
+      AND cmm.mentioned_user_id = $2
+      AND msg.sender_id <> $2
+      AND (m.last_read_at IS NULL OR msg.created_at > m.last_read_at)
+    ORDER BY msg.created_at ASC, msg.id ASC
+    `,
+    [roomId, userId]
+  );
+
+  return rows.map((r) => String(r.message_id));
+}
+
 async function createMessage(roomId, senderId, payload = {}) {
   await assertCanChat(senderId);
 
   const input = typeof payload === 'string' ? { body: payload } : (payload || {});
   const cleanBody = String(input.body || '').trim();
   const attachment = input.attachment || null;
+  const mentionAllInput = Boolean(input.mention_all ?? input.mentionAll ?? false);
+  const mentionsInput = input.mentions ?? input.mentioned_user_ids ?? [];
 
   const hasAttachment = Boolean(attachment && attachment.attachment_url);
   if (!cleanBody && !hasAttachment) {
@@ -347,17 +534,27 @@ async function createMessage(roomId, senderId, payload = {}) {
       throw new Error('FORBIDDEN_ROOM');
     }
 
+    const { isAll, targetIds, mentionsJson } = await resolveMentionTargets(
+      client,
+      roomId,
+      senderId,
+      mentionsInput,
+      mentionAllInput,
+      cleanBody
+    );
+
     const messageId = crypto.randomUUID();
     const { rows: msgRows } = await client.query(
       `INSERT INTO chat_messages (
          id, room_id, sender_id, body,
-         message_type, attachment_url, attachment_name, attachment_mime, attachment_size
+         message_type, attachment_url, attachment_name, attachment_mime, attachment_size,
+         mention_all, mentions
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
        RETURNING
          id, room_id, sender_id, body,
          message_type, attachment_url, attachment_name, attachment_mime, attachment_size,
-         created_at`,
+         mention_all, mentions, created_at`,
       [
         messageId,
         roomId,
@@ -367,9 +564,22 @@ async function createMessage(roomId, senderId, payload = {}) {
         attachmentUrl,
         attachmentName,
         attachmentMime,
-        attachmentSize
+        attachmentSize,
+        isAll,
+        JSON.stringify(mentionsJson)
       ]
     );
+
+    for (const targetUserId of targetIds) {
+      await client.query(
+        `INSERT INTO chat_message_mentions (
+           id, room_id, message_id, mentioned_user_id, is_mention_all, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (message_id, mentioned_user_id) DO NOTHING`,
+        [crypto.randomUUID(), roomId, messageId, targetUserId, isAll, msgRows[0].created_at]
+      );
+    }
 
     await client.query(
       `UPDATE chat_rooms
@@ -380,7 +590,7 @@ async function createMessage(roomId, senderId, payload = {}) {
 
     await client.query(
       `UPDATE chat_room_members
-       SET last_read_at = $1
+       SET last_read_at = GREATEST(COALESCE(last_read_at, $1), $1)
        WHERE room_id = $2 AND user_id = $3`,
       [msgRows[0].created_at, roomId, senderId]
     );
@@ -395,7 +605,8 @@ async function createMessage(roomId, senderId, payload = {}) {
     return {
       ...msgRows[0],
       sender_name: senderRows[0]?.name || null,
-      sender_email: senderRows[0]?.email || null
+      sender_email: senderRows[0]?.email || null,
+      mentioned_user_ids: targetIds
     };
   } catch (err) {
     await client.query('ROLLBACK');
@@ -413,18 +624,106 @@ async function markRoomRead(roomId, userId) {
     throw new Error('FORBIDDEN_ROOM');
   }
 
-  const { rows } = await pool.query(
-    `UPDATE chat_room_members
-     SET last_read_at = NOW()
-     WHERE room_id = $1 AND user_id = $2
-     RETURNING room_id, user_id, last_read_at`,
-    [roomId, userId]
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
 
-  return rows[0];
+    const { rows } = await client.query(
+      `UPDATE chat_room_members
+       SET last_read_at = GREATEST(
+         COALESCE(last_read_at, 'epoch'::timestamptz),
+         COALESCE(
+           (SELECT MAX(created_at) FROM chat_messages WHERE room_id = $1),
+           NOW()
+         )
+       )
+       WHERE room_id = $1 AND user_id = $2
+       RETURNING room_id, user_id, last_read_at`,
+      [roomId, userId]
+    );
+
+    await client.query('SAVEPOINT sp_mention_read');
+    try {
+      await client.query(
+        `UPDATE chat_message_mentions
+         SET read_at = COALESCE(read_at, NOW())
+         WHERE room_id = $1 AND mentioned_user_id = $2 AND read_at IS NULL`,
+        [roomId, userId]
+      );
+      await client.query('RELEASE SAVEPOINT sp_mention_read');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT sp_mention_read');
+    }
+
+    await client.query('COMMIT');
+    return rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
-async function addGroupMembers(roomId, actorUserId, memberIds = []) {
+async function markMentionRead(roomId, userId, messageId) {
+  await assertCanChat(userId);
+
+  const allowed = await isRoomMember(roomId, userId);
+  if (!allowed) {
+    throw new Error('FORBIDDEN_ROOM');
+  }
+
+  const { rows: msgRows } = await pool.query(
+    `SELECT created_at FROM chat_messages WHERE id = $1 AND room_id = $2`,
+    [messageId, roomId]
+  );
+  if (!msgRows.length) {
+    throw new Error('MESSAGE_NOT_FOUND');
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    await client.query('SAVEPOINT sp_single_mention_read');
+    try {
+      await client.query(
+        `UPDATE chat_message_mentions
+         SET read_at = COALESCE(read_at, NOW())
+         WHERE room_id = $1 AND message_id = $2 AND mentioned_user_id = $3 AND read_at IS NULL`,
+        [roomId, messageId, userId]
+      );
+      await client.query('RELEASE SAVEPOINT sp_single_mention_read');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT sp_single_mention_read');
+    }
+
+    const { rows: memberRows } = await client.query(
+      `UPDATE chat_room_members
+       SET last_read_at = GREATEST(COALESCE(last_read_at, $3), $3)
+       WHERE room_id = $1 AND user_id = $2
+       RETURNING room_id, user_id, last_read_at`,
+      [roomId, userId, msgRows[0].created_at]
+    );
+
+    const remainingIds = await getUnreadMentionIds(roomId, userId);
+    await client.query('COMMIT');
+
+    return {
+      receipt: memberRows[0],
+      unread_mention_ids: remainingIds,
+      unread_mention_count: remainingIds.length,
+      first_unread_mention_id: remainingIds[0] || null
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function addGroupMembers(roomId, actorUserId, memberIds = [], { addAll = false } = {}) {
   await assertCanCreateGroup(actorUserId);
 
   const client = await pool.connect();
@@ -446,28 +745,93 @@ async function addGroupMembers(roomId, actorUserId, memberIds = []) {
       throw new Error('FORBIDDEN_ADMIN');
     }
 
-    const uniqueIds = Array.from(new Set(memberIds.map((id) => String(id)).filter(Boolean)));
-    if (uniqueIds.length) {
-      const { rows: validUsers } = await client.query(
+    let targetIds = [];
+    if (addAll) {
+      const { rows: allUsers } = await client.query(
         `SELECT id FROM users
-         WHERE id = ANY($1::uuid[])
-           AND COALESCE(is_deleted, false) = false
-           AND can_chats = true`,
-        [uniqueIds]
+         WHERE COALESCE(is_deleted, false) = false
+           AND can_chats = true
+           AND id <> $1`,
+        [actorUserId]
       );
-
-      for (const row of validUsers) {
-        await client.query(
-          `INSERT INTO chat_room_members (room_id, user_id, role)
-           VALUES ($1, $2, 'MEMBER')
-           ON CONFLICT (room_id, user_id) DO NOTHING`,
-          [roomId, row.id]
+      targetIds = allUsers.map((r) => String(r.id));
+    } else {
+      const uniqueIds = Array.from(new Set(memberIds.map((id) => String(id)).filter(Boolean)));
+      if (uniqueIds.length) {
+        const { rows: validUsers } = await client.query(
+          `SELECT id FROM users
+           WHERE id = ANY($1::uuid[])
+             AND COALESCE(is_deleted, false) = false
+             AND can_chats = true`,
+          [uniqueIds]
         );
+        targetIds = validUsers.map((r) => String(r.id));
       }
+    }
+
+    for (const uid of targetIds) {
+      await client.query(
+        `INSERT INTO chat_room_members (room_id, user_id, role)
+         VALUES ($1, $2, 'MEMBER')
+         ON CONFLICT (room_id, user_id) DO NOTHING`,
+        [roomId, uid]
+      );
     }
 
     await client.query('COMMIT');
     return await getRoomMemberIds(roomId);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function removeGroupMember(roomId, actorUserId, targetUserId) {
+  await assertCanCreateGroup(actorUserId);
+
+  const targetId = String(targetUserId || '').trim();
+  if (!targetId) throw new Error('INVALID_MEMBER');
+  if (String(actorUserId) === targetId) throw new Error('CANNOT_KICK_SELF');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const roomRes = await client.query(
+      `SELECT id, room_type FROM chat_rooms WHERE id = $1`,
+      [roomId]
+    );
+    if (!roomRes.rows.length) throw new Error('ROOM_NOT_FOUND');
+    if (roomRes.rows[0].room_type !== 'GROUP') throw new Error('NOT_A_GROUP');
+
+    const roleRes = await client.query(
+      `SELECT role FROM chat_room_members WHERE room_id = $1 AND user_id = $2`,
+      [roomId, actorUserId]
+    );
+    if (!roleRes.rows.length || roleRes.rows[0].role !== 'ADMIN') {
+      throw new Error('FORBIDDEN_ADMIN');
+    }
+
+    const memberRes = await client.query(
+      `SELECT user_id, role FROM chat_room_members WHERE room_id = $1 AND user_id = $2`,
+      [roomId, targetId]
+    );
+    if (!memberRes.rows.length) throw new Error('MEMBER_NOT_FOUND');
+
+    const remainingMembers = await getRoomMemberIds(roomId);
+
+    await client.query(
+      `DELETE FROM chat_room_members WHERE room_id = $1 AND user_id = $2`,
+      [roomId, targetId]
+    );
+
+    await client.query('COMMIT');
+    return {
+      kicked_user_id: targetId,
+      remaining_member_ids: remainingMembers.filter((id) => String(id) !== targetId)
+    };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -488,5 +852,9 @@ module.exports = {
   getRoomMessages,
   createMessage,
   markRoomRead,
-  addGroupMembers
+  markMentionRead,
+  addGroupMembers,
+  removeGroupMember,
+  getRoomMessagesAround,
+  getUnreadMentionIds
 };

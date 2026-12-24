@@ -66,11 +66,14 @@
           </div>
 
           <button
-            v-for="room in filteredRooms"
-            :key="room.id"
+            v-for="(room, idx) in filteredRooms"
+            :key="room?.id ?? idx"
             type="button"
             class="room-item"
-            :class="{ 'is-active': activeRoomId === room.id }"
+            :class="{
+              'is-active': activeRoomId === room.id,
+              'has-unread-mention': roomMentionCount(room) > 0
+            }"
             @click="selectRoom(room.id)"
           >
             <div class="avatar-wrap">
@@ -93,16 +96,27 @@
                 <span class="room-time">{{ formatTime(room.last_message_at) }}</span>
               </div>
 
-              <div class="d-flex justify-space-between align-center mt-1" style="gap: 8px;">
+              <div class="d-flex justify-space-between align-center mt-1" style="gap: 6px;">
                 <span class="room-preview text-truncate">
                   {{ roomPreviewText(room) }}
                 </span>
-                <v-badge
-                  v-if="room.unread_count > 0"
-                  :content="room.unread_count"
-                  color="indigo-darken-2"
-                  inline
-                />
+                <div class="d-flex align-center flex-shrink-0" style="gap: 4px;">
+                  <button
+                    v-if="roomMentionCount(room) > 0"
+                    type="button"
+                    class="mention-badge"
+                    :title="`${roomMentionCount(room)} pesan men-tag Anda — klik untuk lompat`"
+                    @click.stop="openRoomAtMention(room)"
+                  >
+                    @{{ roomMentionCount(room) }}
+                  </button>
+                  <v-badge
+                    v-if="room.unread_count > 0"
+                    :content="room.unread_count"
+                    color="indigo-darken-2"
+                    inline
+                  />
+                </div>
               </div>
             </div>
           </button>
@@ -110,36 +124,64 @@
       </aside>
 
       <!-- PANEL KANAN: RUANG OBROLAN -->
-      <section class="chat-main">
+      <section class="chat-main position-relative">
         <template v-if="activeRoom">
           <!-- HEADER ROOM -->
-          <header class="chat-header px-5 py-3 border-b bg-white d-flex justify-space-between align-center">
-            <div class="d-flex align-center" style="gap: 12px;">
+          <header class="chat-header px-5 py-3 border-b bg-white d-flex justify-space-between align-center" style="gap: 12px;">
+            <div class="d-flex align-center min-w-0" style="gap: 12px;">
               <v-avatar size="40" :color="activeRoom.room_type === 'GROUP' ? 'indigo-lighten-4' : 'indigo-darken-2'">
                 <v-icon v-if="activeRoom.room_type === 'GROUP'" icon="mdi-account-group" color="indigo-darken-3" size="20" />
                 <span v-else class="text-caption font-weight-bold text-white">
                   {{ initials(roomTitle(activeRoom)) }}
                 </span>
               </v-avatar>
-              <div>
-                <div class="font-weight-bold text-slate-900 text-body-2">{{ roomTitle(activeRoom) }}</div>
+              <div class="min-w-0">
+                <div class="font-weight-bold text-slate-900 text-body-2 text-truncate">{{ roomTitle(activeRoom) }}</div>
                 <div class="text-caption" :class="activeRoomSubtitleClass">
                   {{ activeRoomSubtitle }}
                 </div>
               </div>
             </div>
 
-            <v-btn
-              v-if="activeRoom.room_type === 'GROUP' && activeRoom.my_role === 'ADMIN' && canCreateGroup"
-              size="small"
-              variant="tonal"
-              color="indigo-darken-2"
-              prepend-icon="mdi-account-multiple-plus"
-              class="text-none font-weight-bold rounded-xl"
-              @click="openAddMemberDialog"
-            >
-              Tambah Anggota
-            </v-btn>
+            <div class="d-flex align-center flex-shrink-0" style="gap: 8px; position: relative; z-index: 2;">
+              <v-btn
+                v-if="activeRoom.room_type === 'GROUP' && activeMentionCount > 0"
+                size="small"
+                variant="tonal"
+                color="amber-darken-4"
+                prepend-icon="mdi-at"
+                class="text-none font-weight-bold rounded-xl"
+                @click.stop="cycleNextMention"
+              >
+                {{ activeMentionCount }} @Tag
+              </v-btn>
+
+              <v-btn
+                v-if="activeRoom.room_type === 'GROUP'"
+                type="button"
+                size="small"
+                variant="tonal"
+                color="indigo-darken-3"
+                prepend-icon="mdi-account-group-outline"
+                class="text-none font-weight-bold rounded-xl"
+                @click.stop="openManageMembersDialog"
+              >
+                Anggota ({{ activeRoomMembers.length }})
+              </v-btn>
+
+              <v-btn
+                v-if="activeRoom.room_type === 'GROUP' && activeRoom.my_role === 'ADMIN' && canCreateGroup"
+                type="button"
+                size="small"
+                variant="tonal"
+                color="indigo-darken-2"
+                prepend-icon="mdi-account-multiple-plus"
+                class="text-none font-weight-bold rounded-xl"
+                @click.stop="openAddMemberDialog"
+              >
+                Tambah Anggota
+              </v-btn>
+            </div>
           </header>
 
           <!-- DAFTAR PESAN -->
@@ -149,17 +191,33 @@
             </div>
 
             <div
-              v-for="msg in messages"
-              :key="msg.id"
+              v-for="(msg, idx) in messages"
+              :key="msg?.id ?? idx"
+              :ref="(el) => msg && setMessageRef(msg.id, el)"
               class="message-row"
-              :class="{ 'is-mine': isMine(msg.sender_id) }"
+              :class="{
+                'is-mine': isMine(msg.sender_id),
+                'is-highlighted': highlightedMessageId === msg.id
+              }"
             >
-              <div class="message-bubble">
+              <div
+                class="message-bubble"
+                :class="{ 'is-mentioned-me': isMessageMentionedMe(msg) }"
+              >
+                <!-- HEADER PENGIRIM + PILL @ALL / TAG -->
                 <div
                   v-if="activeRoom.room_type === 'GROUP' && !isMine(msg.sender_id)"
-                  class="sender-name"
+                  class="sender-header"
                 >
-                  {{ msg.sender_name || msg.sender_email || 'Anggota' }}
+                  <span class="sender-name">
+                    {{ msg.sender_name || msg.sender_email || 'Anggota' }}
+                  </span>
+                  <span v-if="isMessageMentionAll(msg)" class="mention-tag-pill is-all">@all</span>
+                  <span v-else-if="isMessageMentionedMe(msg)" class="mention-tag-pill">Tag Anda</span>
+                </div>
+
+                <div v-else-if="activeRoom.room_type === 'GROUP' && isMine(msg.sender_id) && isMessageMentionAll(msg)" class="sender-header justify-end">
+                  <span class="mention-tag-pill is-all">@all</span>
                 </div>
 
                 <div v-if="msg.attachment_url" class="message-attachment mb-1">
@@ -172,7 +230,18 @@
                   />
                 </div>
 
-                <div v-if="msg.body" class="message-body">{{ msg.body }}</div>
+                <div v-if="msg.body" class="message-body">
+                  <template v-for="(part, pIdx) in parseBodySegments(msg.body)" :key="pIdx">
+                    <span
+                      v-if="part.isMention"
+                      class="mention-highlight"
+                      :class="{ 'is-all': part.isAll }"
+                    >
+                      {{ part.text }}
+                    </span>
+                    <span v-else>{{ part.text }}</span>
+                  </template>
+                </div>
 
                 <div class="message-meta">
                   <span>{{ formatTime(msg.created_at) }}</span>
@@ -187,9 +256,22 @@
             </div>
 
             <div v-if="!loadingMessages && !messages.length" class="text-center text-caption text-slate-400 my-auto py-10">
-              Mulai percakapan dengan mengirim pesan atau paste screenshot (Ctrl+V).
+              Mulai percakapan dengan mengirim pesan, tag @user / @all, atau paste screenshot (Ctrl+V).
             </div>
           </div>
+
+          <!-- FLOATING PILL RINGKAS DI POJOK KANAN BAWAH -->
+          <v-btn
+            v-if="activeRoom.room_type === 'GROUP' && activeMentionCount > 0"
+            class="mention-fab"
+            color="amber-darken-3"
+            size="small"
+            rounded="pill"
+            icon="mdi-at"
+            elevation="3"
+            :title="`Klik untuk lompat ke pesan @Tag (${activeMentionCount} belum dibaca)`"
+            @click="cycleNextMention"
+          />
 
           <!-- TYPING INDICATOR -->
           <div v-if="typingLabel" class="px-5 py-1 text-caption text-indigo-darken-2 bg-slate-50 border-t">
@@ -218,49 +300,82 @@
             />
           </div>
 
-          <!-- INPUT PESAN -->
-          <footer class="chat-footer pa-3 border-t bg-white d-flex align-end" style="gap: 8px;">
-            <input
-              ref="fileInputRef"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              class="d-none"
-              @change="handleFileSelect"
-            />
+          <!-- INPUT PESAN + POPUP @MENTION -->
+          <footer class="chat-footer pa-3 border-t bg-white position-relative">
+            <!-- POPUP AUTOCOMPLETE @USER & @ALL -->
+            <div v-if="showMentionMenu && activeRoom.room_type === 'GROUP'" class="mention-popover elevation-6">
+              <div class="mention-popover-header">
+                Tag anggota grup ({{ mentionQuery ? `@${mentionQuery}` : 'semua' }})
+              </div>
+              <button
+                v-for="(item, idx) in safeMentionCandidates"
+                :key="item.id || idx"
+                type="button"
+                class="mention-option"
+                :class="{ 'is-selected': idx === mentionSelectedIndex }"
+                @mousedown.prevent="applyMentionCandidate(item)"
+              >
+                <span class="mention-option-avatar" :class="{ 'is-all': item.isAll }">
+                  {{ item.isAll ? '@' : initials(item.name) }}
+                </span>
+                <div class="min-w-0 flex-grow-1">
+                  <div class="text-caption font-weight-bold text-slate-900 text-truncate">
+                    {{ item.isAll ? '@all · Semua anggota grup' : `@${item.name}` }}
+                  </div>
+                  <div v-if="!item.isAll && item.email" class="text-xxs text-slate-500 text-truncate">
+                    {{ item.email }}
+                  </div>
+                </div>
+              </button>
+              <div v-if="!safeMentionCandidates.length" class="pa-3 text-caption text-slate-400">
+                Tidak ada anggota cocok
+              </div>
+            </div>
 
-            <v-btn
-              icon="mdi-image-plus-outline"
-              variant="text"
-              color="indigo-darken-2"
-              disabled
-              title="Pilih gambar"
-              @click="fileInputRef?.click()"
-            />
+            <div class="d-flex align-end" style="gap: 8px;">
+              <input
+                ref="fileInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                class="d-none"
+                @change="handleFileSelect"
+              />
 
-            <v-textarea
-              v-model="draftMessage"
-              placeholder="Ketik pesan atau Ctrl+V screenshot... (Enter kirim, Shift+Enter baris baru)"
-              variant="outlined"
-              density="compact"
-              rows="1"
-              max-rows="4"
-              auto-grow
-              hide-details
-              :disabled="!canChats || sendingMessage"
-              class="flex-grow-1 rounded-xl"
-              @keydown="handleKeydown"
-              @input="emitTyping"
-              @paste="handlePasteImage"
-            />
+              <v-btn
+                icon="mdi-image-plus-outline"
+                variant="text"
+                color="indigo-darken-2"
+                disabled
+                title="Gambar hanya bisa via Ctrl+V"
+                @click="fileInputRef?.click()"
+              />
 
-            <v-btn
-              color="indigo-darken-2"
-              icon="mdi-send"
-              rounded="xl"
-              :disabled="!canChats || (!draftMessage.trim() && !pendingImage) || sendingMessage"
-              :loading="sendingMessage"
-              @click="sendMessage"
-            />
+              <v-textarea
+                ref="draftTextareaRef"
+                v-model="draftMessage"
+                placeholder="Ketik pesan, @tag user / @all, atau Ctrl+V screenshot... (Enter kirim, Shift+Enter baris baru)"
+                variant="outlined"
+                density="compact"
+                rows="1"
+                max-rows="4"
+                auto-grow
+                hide-details
+                :disabled="!canChats || sendingMessage"
+                class="flex-grow-1 rounded-xl"
+                @keydown="handleKeydown"
+                @input="handleDraftInput"
+                @paste="handlePasteImage"
+              />
+
+              <v-btn
+                color="indigo-darken-2"
+                icon="mdi-send"
+                rounded="xl"
+                :disabled="!canChats || (!draftMessage.trim() && !pendingImage) || sendingMessage"
+                :loading="sendingMessage"
+                @click="sendMessage"
+              />
+            </div>
           </footer>
         </template>
 
@@ -277,6 +392,8 @@
       v-model="imagePreviewDialog.show"
       max-width="none"
       width="min(94vw, 1360px)"
+      scroll-strategy="none"
+      teleport="body"
       @update:model-value="(val) => !val && resetZoom()"
     >
       <v-card class="rounded-2xl pa-3 bg-white">
@@ -345,7 +462,7 @@
     </v-dialog>
 
     <!-- DIALOG CHAT BARU / GRUP BARU -->
-    <v-dialog v-model="newChatDialog.show" max-width="480" persistent>
+    <v-dialog v-model="newChatDialog.show" max-width="480" scroll-strategy="none" teleport="body" persistent>
       <v-card class="rounded-2xl pa-5 elevation-4">
         <div class="d-flex justify-space-between align-center mb-3">
           <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Mulai Percakapan</h3>
@@ -415,10 +532,24 @@
       </v-card>
     </v-dialog>
 
-    <!-- DIALOG TAMBAH ANGGOTA GRUP -->
-    <v-dialog v-model="addMemberDialog.show" max-width="440" persistent>
+    <!-- DIALOG TAMBAH ANGGOTA GRUP (+ ADD ALL) -->
+    <v-dialog v-model="addMemberDialog.show" max-width="460" scroll-strategy="none" teleport="body" persistent>
       <v-card class="rounded-2xl pa-5 elevation-4">
-        <h3 class="text-subtitle-1 font-weight-bold text-slate-900 mb-3">Tambah Anggota Grup</h3>
+        <div class="d-flex justify-space-between align-center mb-3">
+          <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Tambah Anggota Grup</h3>
+          <v-btn
+            size="x-small"
+            variant="tonal"
+            color="amber-darken-4"
+            prepend-icon="mdi-account-multiple-plus-outline"
+            class="text-none font-weight-bold rounded-lg"
+            :loading="addMemberDialog.saving"
+            @click="submitAddAllMembers"
+          >
+            Add All
+          </v-btn>
+        </div>
+
         <v-autocomplete
           v-model="addMemberDialog.memberIds"
           :items="selectableUsers"
@@ -446,7 +577,65 @@
       </v-card>
     </v-dialog>
 
-    <v-snackbar v-model="toast.show" :color="toast.color" location="top right" timeout="3000" rounded="pill">
+    <!-- DIALOG KELOLA ANGGOTA & KICK USER -->
+    <v-dialog
+      v-model="manageMembersDialog.show"
+      max-width="480"
+      scroll-strategy="none"
+      teleport="body"
+      z-index="4000"
+    >
+      <v-card class="rounded-2xl pa-5 elevation-4">
+        <div class="d-flex justify-space-between align-center mb-3">
+          <div>
+            <h3 class="text-subtitle-1 font-weight-bold text-slate-900">Anggota Grup</h3>
+            <div class="text-caption text-slate-500">{{ activeRoomMembers.length }} anggota aktif</div>
+          </div>
+          <v-btn icon="mdi-close" size="small" variant="text" @click="manageMembersDialog.show = false" />
+        </div>
+
+        <div v-if="!activeRoomMembers.length" class="py-4 text-center text-caption text-slate-500">
+          Data anggota belum tersedia.
+        </div>
+
+        <div v-else class="member-manage-list">
+          <div
+            v-for="(member, idx) in activeRoomMembers"
+            :key="member?.memberKey ?? idx"
+            class="member-manage-row"
+          >
+            <div class="min-w-0">
+              <div class="text-caption font-weight-bold text-slate-900 text-truncate">
+                {{ member.name || member.email || 'Anggota' }}
+                <v-chip
+                  v-if="member.role === 'ADMIN'"
+                  size="x-small"
+                  color="indigo-darken-2"
+                  variant="tonal"
+                  class="ml-1"
+                >
+                  ADMIN
+                </v-chip>
+              </div>
+              <div class="text-xxs text-slate-500 text-truncate">{{ member.email }}</div>
+            </div>
+
+            <v-btn
+              v-if="activeRoom?.my_role === 'ADMIN' && member.memberKey !== String(currentUser?.id ?? '')"
+              icon="mdi-account-remove-outline"
+              size="small"
+              variant="text"
+              color="error"
+              title="Keluarkan dari grup"
+              :loading="manageMembersDialog.kickingId === member.memberKey"
+              @click="kickMember(member.memberKey)"
+            />
+          </div>
+        </div>
+      </v-card>
+    </v-dialog>
+
+    <v-snackbar v-model="toast.show" :color="toast.color" location="top right" timeout="3500" rounded="pill">
       {{ toast.message }}
     </v-snackbar>
   </div>
@@ -484,10 +673,24 @@ const checkingAccess = ref(true)
 const canChats = ref(false)
 const canCreateGroup = ref(false)
 const messageScrollRef = ref<HTMLElement | null>(null)
+const draftTextareaRef = ref<any>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const pendingImage = ref<File | null>(null)
 const pendingImagePreview = ref<string | null>(null)
 const typingByRoom = reactive<Record<string, Set<string>>>({})
+
+const messageRefs = new Map<string, HTMLElement>()
+const highlightedMessageId = ref<string | null>(null)
+
+const selectedMentions = ref<Array<{ user_id: string; name: string }>>([])
+const mentionAllDraft = ref(false)
+const showMentionMenu = ref(false)
+const mentionQuery = ref('')
+const mentionTriggerStart = ref<number | null>(null)
+const mentionSelectedIndex = ref(0)
+const unreadMentionQueue = ref<string[]>([])
+const mentionCursor = ref(0)
+const consumingMention = ref(false)
 
 const imagePreviewDialog = reactive({
   show: false,
@@ -528,33 +731,97 @@ const addMemberDialog = reactive({
   saving: false
 })
 
+const manageMembersDialog = reactive({
+  show: false,
+  kickingId: null as string | null
+})
+
 let socket: Socket | null = null
 let typingTimer: ReturnType<typeof setTimeout> | null = null
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+let selectRoomSeq = 0
 
-const activeRoom = computed(() => rooms.value.find((r) => r.id === activeRoomId.value) || null)
+const normalizeIdList = (arr: any): string[] =>
+  Array.isArray(arr) ? Array.from(new Set(arr.filter((v: any) => v != null).map(String))) : []
+
+const roomMentionIds = (room: any): string[] => {
+  if (!room) return []
+  const ids = normalizeIdList(room.unread_mention_ids)
+  if (ids.length) return ids
+  if (room.first_unread_mention_id != null) return [String(room.first_unread_mention_id)]
+  return []
+}
+
+const roomMentionCount = (room: any): number => {
+  if (!room) return 0
+  const idsCount = roomMentionIds(room).length
+  const apiCount = Number(room.unread_mention_count) || 0
+  return Math.max(idsCount, apiCount)
+}
+
+const activeRoom = computed(() => rooms.value.find((r) => r && r.id === activeRoomId.value) || null)
+const activeRoomMembers = computed(() => {
+  const raw = activeRoom.value?.members
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((m: any) => m && (m.user_id != null || m.id != null))
+    .map((m: any) => ({
+      ...m,
+      memberKey: String(m.user_id ?? m.id)
+    }))
+})
+
+const activeMentionCount = computed(() => {
+  const room = activeRoom.value
+  if (!room) return 0
+  return Math.max(unreadMentionQueue.value.length, roomMentionCount(room))
+})
 
 const selectableUsers = computed(() =>
-  users.value.filter((u) => String(u.id) !== String(currentUser.value.id))
+  users.value.filter((u) => u && String(u.id) !== String(currentUser.value.id))
 )
 
 const onlineCount = computed(() => onlineUserIds.value.size)
 
 const isMine = (senderId: any) => Boolean(currentUser.value.id && String(senderId) === String(currentUser.value.id))
 
+const isMessageMentionAll = (msg: any) =>
+  Boolean(msg?.mention_all) || /(^|\s)@(all|everyone)\b/i.test(String(msg?.body || ''))
+
+const isMessageMentionedMe = (msg: any) => {
+  if (!msg || isMine(msg.sender_id)) return false
+  if (Boolean(msg.is_mentioned_me) || isMessageMentionAll(msg)) return true
+  const myId = currentUser.value.id
+  if (!myId) return false
+  const ids = normalizeIdList(msg.mentioned_user_ids)
+  if (ids.includes(String(myId))) return true
+  const myName = String(currentUser.value.name || '').trim()
+  if (myName) {
+    const re = new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$|[.,!?:;])`, 'i')
+    if (re.test(String(msg.body || ''))) return true
+  }
+  return false
+}
+
 const initials = (text?: string | null) => {
   const parts = String(text || 'U').trim().split(/\s+/)
   return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('') || 'U'
 }
 
+const setMessageRef = (id: string, el: any) => {
+  if (el) messageRefs.set(String(id), el as HTMLElement)
+  else messageRefs.delete(String(id))
+}
+
 const getDirectPeer = (room: any) => {
   const members = room?.members || []
-  return members.find((m: any) => String(m.user_id) !== String(currentUser.value.id)) || null
+  return members.find((m: any) => m && String(m.user_id ?? m.id) !== String(currentUser.value.id)) || null
 }
 
 const isDirectPeerOnline = (room: any) => {
   const peer = getDirectPeer(room)
   if (!peer) return false
-  return onlineUserIds.value.has(String(peer.user_id))
+  return onlineUserIds.value.has(String(peer.user_id ?? peer.id))
 }
 
 const roomTitle = (room: any) => {
@@ -565,9 +832,10 @@ const roomTitle = (room: any) => {
 }
 
 const roomPreviewText = (room: any) => {
-  if (room?.last_message_body) return room.last_message_body
+  const prefix = roomMentionCount(room) > 0 ? '[@Tag] ' : ''
+  if (room?.last_message_body) return `${prefix}${room.last_message_body}`
   if (room?.last_message_type === 'image') {
-    return `[Gambar] ${room.last_message_attachment_name || 'screenshot.png'}`
+    return `${prefix}[Gambar] ${room.last_message_attachment_name || 'screenshot.png'}`
   }
   return 'Belum ada pesan'
 }
@@ -583,6 +851,156 @@ const formatFileSize = (bytes?: number | null) => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+// --- MENTION AUTOCOMPLETE & HIGHLIGHT ---
+const mentionCandidates = computed(() => {
+  const r = activeRoom.value
+  if (!r || r.room_type !== 'GROUP') return []
+  const q = mentionQuery.value.trim().toLowerCase()
+
+  const list: Array<{ id: string; name: string; email?: string; isAll?: boolean }> = []
+
+  if (!q || 'all'.startsWith(q) || 'everyone'.startsWith(q)) {
+    list.push({ id: '__all__', name: 'all', isAll: true })
+  }
+
+  const members = (r.members || []).filter(
+    (m: any) => m && String(m.user_id ?? m.id) !== String(currentUser.value.id)
+  )
+
+  for (const m of members) {
+    const name = String(m.name || m.email || 'Anggota')
+    const email = String(m.email || '')
+    if (!q || name.toLowerCase().includes(q) || email.toLowerCase().includes(q)) {
+      list.push({ id: String(m.user_id ?? m.id), name, email })
+    }
+  }
+
+  return list.slice(0, 8)
+})
+
+const safeMentionCandidates = computed(() =>
+  (mentionCandidates.value || []).filter((item) => Boolean(item && item.id))
+)
+
+const getTextareaElement = (): HTMLTextAreaElement | null => {
+  const comp = draftTextareaRef.value
+  if (!comp) return null
+  if (comp instanceof HTMLTextAreaElement) return comp
+  return comp.$el?.querySelector?.('textarea') || null
+}
+
+const syncMentionTrigger = () => {
+  if (!activeRoom.value || activeRoom.value.room_type !== 'GROUP') {
+    showMentionMenu.value = false
+    return
+  }
+  const el = getTextareaElement()
+  const caret = el?.selectionStart ?? draftMessage.value.length
+  const textBeforeCaret = draftMessage.value.slice(0, caret)
+  const match = textBeforeCaret.match(/(?:^|\s)@([^\s@]*)$/)
+
+  if (match) {
+    const query = match[1] || ''
+    mentionTriggerStart.value = caret - query.length - 1
+    mentionQuery.value = query
+    mentionSelectedIndex.value = 0
+    showMentionMenu.value = true
+  } else {
+    showMentionMenu.value = false
+    mentionTriggerStart.value = null
+  }
+}
+
+const applyMentionCandidate = (item: { id: string; name: string; isAll?: boolean }) => {
+  if (!item) return
+  const el = getTextareaElement()
+  const caret = el?.selectionStart ?? draftMessage.value.length
+  const start = mentionTriggerStart.value ?? Math.max(0, caret - mentionQuery.value.length - 1)
+
+  const before = draftMessage.value.slice(0, start)
+  const after = draftMessage.value.slice(caret)
+  const token = item.isAll ? '@all ' : `@${item.name} `
+
+  draftMessage.value = `${before}${token}${after}`
+
+  if (item.isAll) {
+    mentionAllDraft.value = true
+  } else if (!selectedMentions.value.some((m) => m.user_id === item.id)) {
+    selectedMentions.value.push({ user_id: item.id, name: item.name })
+  }
+
+  showMentionMenu.value = false
+  mentionTriggerStart.value = null
+
+  nextTick(() => {
+    const target = getTextareaElement()
+    if (target) {
+      const nextPos = before.length + token.length
+      target.focus()
+      target.setSelectionRange(nextPos, nextPos)
+    }
+  })
+}
+
+const extractMentionedUserIdsFromBody = (body: string): string[] => {
+  const lower = body.toLowerCase()
+  const matched = new Set<string>()
+
+  for (const m of selectedMentions.value) {
+    const re = new RegExp(`@${m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$|[.,!?:;])`, 'i')
+    if (re.test(body)) matched.add(String(m.user_id))
+  }
+
+  for (const member of activeRoomMembers.value) {
+    if (member.memberKey === String(currentUser.value.id)) continue
+    const name = String(member.name || '').trim()
+    if (!name) continue
+    const re = new RegExp(`@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$|[.,!?:;])`, 'i')
+    if (re.test(body) || lower.includes(`@${name.toLowerCase()}`)) {
+      matched.add(member.memberKey)
+    }
+  }
+
+  return Array.from(matched)
+}
+
+const parseBodySegments = (body?: string | null) => {
+  const text = String(body || '')
+  if (!text) return []
+
+  const memberNames = (activeRoom.value?.members || [])
+    .map((m: any) => String(m?.name || '').trim())
+    .filter(Boolean)
+    .sort((a: string, b: string) => b.length - a.length)
+
+  const escapedNames = memberNames.map((n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const namePattern = escapedNames.length ? `|${escapedNames.join('|')}` : ''
+  const regex = new RegExp(`(@(?:all|everyone${namePattern}))(?=\\s|$|[.,!?:;])`, 'gi')
+
+  const parts: Array<{ text: string; isMention: boolean; isAll: boolean }> = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ text: text.slice(lastIndex, match.index), isMention: false, isAll: false })
+    }
+    const token = match[0]
+    parts.push({
+      text: token,
+      isMention: true,
+      isAll: /^@(all|everyone)$/i.test(token)
+    })
+    lastIndex = match.index + token.length
+  }
+
+  if (lastIndex < text.length) {
+    parts.push({ text: text.slice(lastIndex), isMention: false, isAll: false })
+  }
+
+  return parts
 }
 
 const clampZoom = (val: number) => Math.min(3.5, Math.max(0.5, Number(val.toFixed(2))))
@@ -696,8 +1114,8 @@ const activeRoomSubtitle = computed(() => {
   const r = activeRoom.value
   if (!r) return ''
   if (r.room_type === 'GROUP') {
-    const count = (r.members || []).length
-    const onlineInGroup = (r.members || []).filter((m: any) => onlineUserIds.value.has(String(m.user_id))).length
+    const count = activeRoomMembers.value.length
+    const onlineInGroup = activeRoomMembers.value.filter((m: any) => onlineUserIds.value.has(m.memberKey)).length
     return `${count} anggota · ${onlineInGroup} online`
   }
   return isDirectPeerOnline(r) ? 'Online' : 'Offline'
@@ -711,8 +1129,9 @@ const activeRoomSubtitleClass = computed(() => {
 
 const filteredRooms = computed(() => {
   const q = roomSearch.value.trim().toLowerCase()
-  if (!q) return rooms.value
-  return rooms.value.filter((r) => roomTitle(r).toLowerCase().includes(q))
+  const base = (rooms.value || []).filter((r) => Boolean(r && r.id))
+  if (!q) return base
+  return base.filter((r) => roomTitle(r).toLowerCase().includes(q))
 })
 
 const typingLabel = computed(() => {
@@ -721,7 +1140,7 @@ const typingLabel = computed(() => {
   const ids = Array.from(typingByRoom[rid]).filter((id) => id !== currentUser.value.id)
   if (!ids.length) return ''
   const names = ids.map((id) => {
-    const m = activeRoom.value?.members?.find((x: any) => String(x.user_id) === String(id))
+    const m = activeRoomMembers.value.find((x: any) => x.memberKey === String(id))
     return m?.name || m?.email || 'Seseorang'
   })
   return `${names.join(', ')} sedang mengetik...`
@@ -729,9 +1148,9 @@ const typingLabel = computed(() => {
 
 const isMessageReadByPeer = (msg: any) => {
   const r = activeRoom.value
-  if (!r) return false
+  if (!r || !msg) return false
   const msgTime = new Date(msg.created_at).getTime()
-  const peers = (r.members || []).filter((m: any) => String(m.user_id) !== String(currentUser.value.id))
+  const peers = activeRoomMembers.value.filter((m: any) => m.memberKey !== String(currentUser.value.id))
   if (!peers.length) return false
   if (r.room_type === 'DIRECT') {
     const readAt = peers[0]?.last_read_at ? new Date(peers[0].last_read_at).getTime() : 0
@@ -746,7 +1165,7 @@ const formatTime = (dateStr?: string | null) => {
 }
 
 const syncGlobalUnread = () => {
-  const sum = rooms.value.reduce((acc, r) => acc + (Number(r.unread_count) || 0), 0)
+  const sum = (rooms.value || []).reduce((acc, r) => acc + (r ? Number(r.unread_count) || 0 : 0), 0)
   setTotalUnread(sum)
 }
 
@@ -755,6 +1174,122 @@ const scrollToBottom = async () => {
   if (messageScrollRef.value) {
     messageScrollRef.value.scrollTop = messageScrollRef.value.scrollHeight
   }
+}
+
+const fetchUnreadMentionIdsForRoom = async (roomId: string): Promise<string[]> => {
+  const res: any = await $api(`/chat/rooms/${roomId}/unread-mentions`, { method: 'GET' }).catch(() => null)
+  const raw = res?.data
+  if (!Array.isArray(raw)) return []
+  return normalizeIdList(raw)
+}
+
+const jumpToMention = async (messageId?: string | null) => {
+  if (!messageId || !activeRoomId.value) return
+  const targetId = String(messageId)
+
+  if (!messages.value.some((m) => m && String(m.id) === targetId)) {
+    loadingMessages.value = true
+    try {
+      const res: any = await $api(
+        `/chat/rooms/${activeRoomId.value}/messages?around_message_id=${encodeURIComponent(targetId)}&limit=50`,
+        { method: 'GET' }
+      )
+      messages.value = Array.isArray(res?.data) ? res.data.filter((m: any) => m && m.id != null) : []
+    } finally {
+      loadingMessages.value = false
+    }
+  }
+
+  await nextTick()
+  const el = messageRefs.get(targetId)
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    highlightedMessageId.value = targetId
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      highlightedMessageId.value = null
+    }, 2600)
+  }
+}
+
+const consumeMentionId = async (messageId: string) => {
+  const room = activeRoom.value
+  if (!room || consumingMention.value) return
+  consumingMention.value = true
+
+  try {
+    const targetId = String(messageId)
+    const res: any = await $api(`/chat/rooms/${room.id}/mentions/${encodeURIComponent(targetId)}/read`, {
+      method: 'POST'
+    }).catch(() => null)
+
+    if (res?.data && Array.isArray(res.data.unread_mention_ids)) {
+      const remaining = normalizeIdList(res.data.unread_mention_ids)
+      unreadMentionQueue.value = remaining
+      mentionCursor.value = 0
+      room.unread_mention_ids = remaining
+      room.unread_mention_count = remaining.length
+      room.first_unread_mention_id = remaining[0] || null
+    } else {
+      const remaining = unreadMentionQueue.value.filter((id) => String(id) !== targetId)
+      unreadMentionQueue.value = remaining
+      mentionCursor.value = 0
+      room.unread_mention_ids = remaining
+      room.unread_mention_count = remaining.length
+      room.first_unread_mention_id = remaining[0] || null
+    }
+
+    if (unreadMentionQueue.value.length === 0) {
+      room.unread_mention_count = 0
+      room.unread_mention_ids = []
+      room.first_unread_mention_id = null
+      room.unread_count = 0
+      await $api(`/chat/rooms/${room.id}/read`, { method: 'POST' }).catch(() => null)
+    }
+
+    syncGlobalUnread()
+  } finally {
+    consumingMention.value = false
+  }
+}
+
+const openRoomAtMention = async (room: any) => {
+  if (!room) return
+  const ids = roomMentionIds(room).length
+    ? roomMentionIds(room)
+    : await fetchUnreadMentionIdsForRoom(room.id)
+  const targetId = ids[0] || (room?.first_unread_mention_id ? String(room.first_unread_mention_id) : null)
+  await selectRoom(room.id, { mentionIds: ids })
+  if (targetId) {
+    await jumpToMention(targetId)
+    await consumeMentionId(targetId)
+  }
+}
+
+const cycleNextMention = async () => {
+  const room = activeRoom.value
+  if (!room) return
+
+  if (!unreadMentionQueue.value.length) {
+    const fetched = roomMentionIds(room).length
+      ? roomMentionIds(room)
+      : await fetchUnreadMentionIdsForRoom(room.id)
+    if (fetched.length) {
+      unreadMentionQueue.value = fetched
+      mentionCursor.value = 0
+    }
+  }
+
+  if (!unreadMentionQueue.value.length) {
+    room.unread_mention_count = 0
+    room.unread_mention_ids = []
+    room.first_unread_mention_id = null
+    return
+  }
+
+  const msgId = unreadMentionQueue.value[mentionCursor.value % unreadMentionQueue.value.length]
+  await jumpToMention(msgId)
+  await consumeMentionId(msgId)
 }
 
 const loadCurrentUser = () => {
@@ -795,13 +1330,15 @@ const fetchUsers = async () => {
   try {
     const res: any = await $api('/chat/users', { method: 'GET' }).catch(() => null)
     const raw = res?.data || (Array.isArray(res) ? res : [])
-    users.value = raw.map((u: any) => {
-      const spSuffix = u.kode_spoint ? ` · ${u.kode_spoint}` : ''
-      return {
-        id: String(u.id),
-        label: `${u.name || u.email} (${u.email || ''}${spSuffix})`
-      }
-    })
+    users.value = raw
+      .filter((u: any) => u && u.id != null)
+      .map((u: any) => {
+        const spSuffix = u.kode_spoint ? ` · ${u.kode_spoint}` : ''
+        return {
+          id: String(u.id),
+          label: `${u.name || u.email} (${u.email || ''}${spSuffix})`
+        }
+      })
   } catch {}
 }
 
@@ -813,8 +1350,20 @@ const fetchRooms = async () => {
       $api('/chat/rooms', { method: 'GET' }),
       $api('/chat/online', { method: 'GET' }).catch(() => ({ data: [] }))
     ])
-    rooms.value = roomsRes?.data || []
-    onlineUserIds.value = new Set((onlineRes?.data || []).map((id: any) => String(id)))
+    rooms.value = (roomsRes?.data || [])
+      .filter((r: any) => r && r.id != null)
+      .map((r: any) => {
+        const ids = normalizeIdList(r.unread_mention_ids)
+        const count = Math.max(ids.length, Number(r.unread_mention_count) || 0)
+        return {
+          ...r,
+          members: Array.isArray(r.members) ? r.members.filter(Boolean) : [],
+          unread_mention_ids: ids,
+          unread_mention_count: count,
+          first_unread_mention_id: r.first_unread_mention_id ?? ids[0] ?? null
+        }
+      })
+    onlineUserIds.value = new Set((onlineRes?.data || []).filter((id: any) => id != null).map(String))
     syncGlobalUnread()
 
     if (!activeRoomId.value && rooms.value.length) {
@@ -827,22 +1376,59 @@ const fetchRooms = async () => {
   }
 }
 
-const selectRoom = async (roomId: string) => {
+const selectRoom = async (
+  roomId: string,
+  opts: { mentionIds?: string[] } = {}
+) => {
+  const seq = ++selectRoomSeq
+  const targetRoom = rooms.value.find((r) => r && r.id === roomId)
   activeRoomId.value = roomId
+  showMentionMenu.value = false
+  selectedMentions.value = []
+  mentionAllDraft.value = false
   loadingMessages.value = true
+
+  const fetchedIds = Array.isArray(opts.mentionIds) && opts.mentionIds.length
+    ? normalizeIdList(opts.mentionIds)
+    : await fetchUnreadMentionIdsForRoom(roomId)
+
+  if (seq !== selectRoomSeq) return
+
+  const mergedIds = Array.from(new Set([...roomMentionIds(targetRoom), ...fetchedIds]))
+  unreadMentionQueue.value = mergedIds
+  mentionCursor.value = 0
+
+  if (targetRoom) {
+    targetRoom.unread_mention_ids = mergedIds
+    targetRoom.unread_mention_count = Math.max(mergedIds.length, Number(targetRoom.unread_mention_count) || 0)
+    if (!targetRoom.first_unread_mention_id && mergedIds.length) {
+      targetRoom.first_unread_mention_id = mergedIds[0]
+    }
+  }
+
   try {
     const res: any = await $api(`/chat/rooms/${roomId}/messages`, { method: 'GET' })
-    messages.value = res?.data || []
+    if (seq !== selectRoomSeq) return
+
+    messages.value = Array.isArray(res?.data) ? res.data.filter((m: any) => m && m.id != null) : []
     await scrollToBottom()
 
-    await $api(`/chat/rooms/${roomId}/read`, { method: 'POST' }).catch(() => null)
-    const targetRoom = rooms.value.find((r) => r.id === roomId)
-    if (targetRoom) targetRoom.unread_count = 0
+    // Penting: jangan hapus unread_mention_* saat room dibuka; biarkan badge @Tag muncul sampai diklik
+    if (mergedIds.length === 0 && roomMentionCount(targetRoom) === 0) {
+      await $api(`/chat/rooms/${roomId}/read`, { method: 'POST' }).catch(() => null)
+      if (targetRoom) {
+        targetRoom.unread_count = 0
+      }
+    }
     syncGlobalUnread()
   } catch (err: any) {
-    notify(err?.data?.message || 'Gagal memuat pesan', 'error')
+    if (seq === selectRoomSeq) {
+      notify(err?.data?.message || 'Gagal memuat pesan', 'error')
+    }
   } finally {
-    loadingMessages.value = false
+    if (seq === selectRoomSeq) {
+      loadingMessages.value = false
+    }
   }
 }
 
@@ -850,6 +1436,14 @@ const sendMessage = async () => {
   const body = draftMessage.value.trim()
   const file = pendingImage.value
   if ((!body && !file) || !activeRoomId.value || !canChats.value) return
+
+  const isAll = mentionAllDraft.value || /(^|\s)@(all|everyone)\b/i.test(body)
+  const roomMembers = activeRoomMembers.value
+  const mentionedUserIds = isAll
+    ? roomMembers
+        .map((m: any) => m.memberKey)
+        .filter((uid: string) => uid !== String(currentUser.value.id))
+    : extractMentionedUserIdsFromBody(body)
 
   sendingMessage.value = true
   try {
@@ -872,11 +1466,17 @@ const sendMessage = async () => {
       method: 'POST',
       body: {
         body,
-        ...attachmentPayload
+        ...attachmentPayload,
+        mention_all: isAll,
+        mentions: selectedMentions.value,
+        mentioned_user_ids: mentionedUserIds
       }
     })
 
     draftMessage.value = ''
+    selectedMentions.value = []
+    mentionAllDraft.value = false
+    showMentionMenu.value = false
     clearPendingImage()
     socket?.emit('chat:typing', { roomId: activeRoomId.value, isTyping: false })
   } catch (err: any) {
@@ -886,7 +1486,36 @@ const sendMessage = async () => {
   }
 }
 
+const handleDraftInput = () => {
+  syncMentionTrigger()
+  emitTyping()
+}
+
 const handleKeydown = (e: KeyboardEvent) => {
+  if (showMentionMenu.value && safeMentionCandidates.value.length) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      mentionSelectedIndex.value = (mentionSelectedIndex.value + 1) % safeMentionCandidates.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      mentionSelectedIndex.value =
+        (mentionSelectedIndex.value - 1 + safeMentionCandidates.value.length) % safeMentionCandidates.value.length
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      applyMentionCandidate(safeMentionCandidates.value[mentionSelectedIndex.value])
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      showMentionMenu.value = false
+      return
+    }
+  }
+
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     sendMessage()
@@ -944,8 +1573,19 @@ const createConversation = async () => {
 }
 
 const openAddMemberDialog = () => {
+  manageMembersDialog.show = false
   addMemberDialog.memberIds = []
   addMemberDialog.show = true
+}
+
+const openManageMembersDialog = async () => {
+  if (!activeRoom.value) return
+  newChatDialog.show = false
+  addMemberDialog.show = false
+  manageMembersDialog.kickingId = null
+  manageMembersDialog.show = false
+  await nextTick()
+  manageMembersDialog.show = true
 }
 
 const submitAddMembers = async () => {
@@ -963,6 +1603,47 @@ const submitAddMembers = async () => {
     notify(err?.data?.message || 'Gagal menambah anggota', 'error')
   } finally {
     addMemberDialog.saving = false
+  }
+}
+
+const submitAddAllMembers = async () => {
+  if (!activeRoomId.value) return
+  addMemberDialog.saving = true
+  try {
+    await $api(`/chat/rooms/${activeRoomId.value}/members`, {
+      method: 'POST',
+      body: { add_all: true }
+    })
+    addMemberDialog.show = false
+    notify('Semua user chat berhasil ditambahkan ke grup')
+    await fetchRooms()
+  } catch (err: any) {
+    notify(err?.data?.message || 'Gagal menambah semua anggota', 'error')
+  } finally {
+    addMemberDialog.saving = false
+  }
+}
+
+const kickMember = async (targetUserId: string) => {
+  const roomId = activeRoomId.value
+  if (!roomId || !targetUserId) return
+  manageMembersDialog.kickingId = String(targetUserId)
+  try {
+    await $api(`/chat/rooms/${roomId}/members/${encodeURIComponent(String(targetUserId))}`, {
+      method: 'DELETE'
+    })
+    const room = rooms.value.find((r) => r && r.id === roomId)
+    if (room && Array.isArray(room.members)) {
+      room.members = room.members.filter(
+        (m: any) => m && String(m.user_id ?? m.id) !== String(targetUserId)
+      )
+    }
+    notify('Anggota berhasil dikeluarkan dari grup')
+    await fetchRooms()
+  } catch (err: any) {
+    notify(err?.data?.message || err?.message || 'Gagal mengeluarkan anggota', 'error')
+  } finally {
+    manageMembersDialog.kickingId = null
   }
 }
 
@@ -985,10 +1666,11 @@ const initSocket = () => {
   })
 
   socket.on('presence:snapshot', (ids: string[]) => {
-    onlineUserIds.value = new Set((ids || []).map(String))
+    onlineUserIds.value = new Set((ids || []).filter((id) => id != null).map(String))
   })
 
   socket.on('user:status', ({ user_id, online }: { user_id: string; online: boolean }) => {
+    if (user_id == null) return
     const next = new Set(onlineUserIds.value)
     if (online) next.add(String(user_id))
     else next.delete(String(user_id))
@@ -1004,21 +1686,86 @@ const initSocket = () => {
     await fetchRooms()
   })
 
+  socket.on('room:kicked', async ({ room_id }: any) => {
+    socket?.emit('chat:leave_room', { room_id })
+    rooms.value = rooms.value.filter((r) => r && r.id !== room_id)
+    if (activeRoomId.value === room_id) {
+      manageMembersDialog.show = false
+      activeRoomId.value = rooms.value[0]?.id || null
+      messages.value = []
+      if (activeRoomId.value) {
+        await selectRoom(activeRoomId.value)
+      }
+    }
+    syncGlobalUnread()
+    notify('Anda dikeluarkan dari grup chat', 'warning')
+  })
+
   socket.on('room:read', ({ room_id, user_id, last_read_at }: any) => {
-    const room = rooms.value.find((r) => r.id === room_id)
+    const room = rooms.value.find((r) => r && r.id === room_id)
     if (!room) return
-    const member = (room.members || []).find((m: any) => String(m.user_id) === String(user_id))
+    const member = (room.members || []).find((m: any) => m && String(m.user_id ?? m.id) === String(user_id))
     if (member) member.last_read_at = last_read_at
   })
 
   socket.on('chat:typing', ({ room_id, user_id, is_typing }: any) => {
+    if (!room_id || user_id == null) return
     if (!typingByRoom[room_id]) typingByRoom[room_id] = new Set()
     if (is_typing) typingByRoom[room_id].add(String(user_id))
     else typingByRoom[room_id].delete(String(user_id))
   })
 
+  socket.on('mention:read', (payload: any) => {
+    if (!payload?.room_id) return
+    const room = rooms.value.find((r) => r && r.id === payload.room_id)
+    const ids = normalizeIdList(payload.unread_mention_ids)
+    if (room) {
+      room.unread_mention_ids = ids
+      room.unread_mention_count = Number(payload.unread_mention_count ?? ids.length)
+      room.first_unread_mention_id = payload.first_unread_mention_id ?? ids[0] ?? null
+    }
+    if (payload.room_id === activeRoomId.value) {
+      unreadMentionQueue.value = ids
+      mentionCursor.value = 0
+    }
+    syncGlobalUnread()
+  })
+
+  socket.on('mention:new', (payload: any) => {
+    if (!payload?.room_id || String(payload.sender_id) === String(currentUser.value.id)) return
+    const room = rooms.value.find((r) => r && r.id === payload.room_id)
+    const msgId = payload.message_id != null ? String(payload.message_id) : ''
+
+    if (room) {
+      const existingIds = roomMentionIds(room)
+      if (msgId && !existingIds.includes(msgId)) {
+        room.unread_mention_ids = [...existingIds, msgId]
+      }
+      room.unread_mention_count = Math.max(
+        room.unread_mention_ids.length,
+        (Number(room.unread_mention_count) || 0) + 1
+      )
+      if (!room.first_unread_mention_id) {
+        room.first_unread_mention_id = msgId || null
+      }
+    }
+
+    if (payload.room_id === activeRoomId.value && msgId) {
+      if (!unreadMentionQueue.value.includes(msgId)) {
+        unreadMentionQueue.value = [...unreadMentionQueue.value, msgId]
+      }
+    } else if (room) {
+      const label = payload.mention_all ? '@all' : 'Anda'
+      notify(`${payload.sender_name || 'Seseorang'} men-tag ${label} di ${roomTitle(room)}`)
+    }
+  })
+
   socket.on('message:new', async (msg: any) => {
-    const room = rooms.value.find((r) => r.id === msg.room_id)
+    if (!msg || msg.id == null) return
+    const room = rooms.value.find((r) => r && r.id === msg.room_id)
+    const mentionedMe = isMessageMentionedMe(msg)
+    const msgId = String(msg.id)
+
     if (room) {
       room.last_message_body = msg.body
       room.last_message_type = msg.message_type
@@ -1026,24 +1773,43 @@ const initSocket = () => {
       room.last_message_at = msg.created_at
       rooms.value = [
         room,
-        ...rooms.value.filter((r) => r.id !== room.id)
+        ...rooms.value.filter((r) => r && r.id !== room.id)
       ]
     } else {
       await fetchRooms()
     }
 
     if (msg.room_id === activeRoomId.value) {
-      if (!messages.value.some((m) => m.id === msg.id)) {
-        messages.value.push(msg)
+      const enrichedMsg = { ...msg, is_mentioned_me: mentionedMe || Boolean(msg.is_mentioned_me) }
+      if (!messages.value.some((m) => m && m.id === msg.id)) {
+        messages.value.push(enrichedMsg)
         await scrollToBottom()
       }
       if (!isMine(msg.sender_id)) {
         if (document.hidden) playNotificationSound()
-        await $api(`/chat/rooms/${msg.room_id}/read`, { method: 'POST' }).catch(() => null)
-        if (room) room.unread_count = 0
+        if (mentionedMe) {
+          if (!unreadMentionQueue.value.includes(msgId)) {
+            unreadMentionQueue.value = [...unreadMentionQueue.value, msgId]
+          }
+          if (room) {
+            const ids = Array.from(new Set([...roomMentionIds(room), msgId]))
+            room.unread_mention_ids = ids
+            room.unread_mention_count = Math.max(ids.length, Number(room.unread_mention_count) || 0)
+            room.first_unread_mention_id = room.first_unread_mention_id || msgId
+          }
+        } else if (unreadMentionQueue.value.length === 0 && roomMentionCount(room) === 0) {
+          await $api(`/chat/rooms/${msg.room_id}/read`, { method: 'POST' }).catch(() => null)
+          if (room) room.unread_count = 0
+        }
       }
     } else if (room && !isMine(msg.sender_id)) {
       room.unread_count = (room.unread_count || 0) + 1
+      if (mentionedMe) {
+        const ids = Array.from(new Set([...roomMentionIds(room), msgId]))
+        room.unread_mention_ids = ids
+        room.unread_mention_count = Math.max(ids.length, Number(room.unread_mention_count) || 0)
+        room.first_unread_mention_id = room.first_unread_mention_id || msgId
+      }
       playNotificationSound()
     }
 
@@ -1061,6 +1827,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (typingTimer) clearTimeout(typingTimer)
+  if (highlightTimer) clearTimeout(highlightTimer)
   clearPendingImage()
   socket?.disconnect()
   socket = null
@@ -1113,6 +1880,10 @@ onBeforeUnmount(() => {
   background: #eef2ff;
 }
 
+.room-item.has-unread-mention:not(.is-active) {
+  background: #fffbeb;
+}
+
 .avatar-wrap {
   position: relative;
   flex-shrink: 0;
@@ -1155,6 +1926,20 @@ onBeforeUnmount(() => {
   color: #64748b;
 }
 
+.mention-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  cursor: pointer;
+}
+
 .chat-main {
   display: flex;
   flex-direction: column;
@@ -1167,25 +1952,44 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.mention-fab {
+  position: absolute;
+  right: 20px;
+  bottom: 84px;
+  z-index: 15;
 }
 
 .message-row {
   display: flex;
   justify-content: flex-start;
+  border-radius: 14px;
+  transition: background-color 0.35s ease;
 }
 
 .message-row.is-mine {
   justify-content: flex-end;
 }
 
+.message-row.is-highlighted {
+  background: #fef08a80;
+  padding: 2px;
+}
+
 .message-bubble {
-  max-width: 72%;
-  padding: 9px 12px;
+  max-width: min(74%, 560px);
+  padding: 9px 13px;
   border-radius: 14px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.message-bubble.is-mentioned-me {
+  background: #fffbeb;
+  border-color: #f59e0b;
 }
 
 .message-row.is-mine .message-bubble {
@@ -1193,11 +1997,47 @@ onBeforeUnmount(() => {
   border-color: #c7d2fe;
 }
 
+.sender-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
 .sender-name {
   font-size: 11px;
   font-weight: 700;
   color: #3730a3;
-  margin-bottom: 2px;
+  line-height: 1.2;
+}
+
+.mention-tag-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  line-height: 1.35;
+}
+
+.mention-tag-pill.is-all {
+  background: #fde68a;
+  color: #78350f;
+}
+
+.mention-highlight {
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #dbeafe;
+  padding: 0 4px;
+  border-radius: 5px;
+}
+
+.mention-highlight.is-all {
+  color: #92400e;
+  background: #fef3c7;
 }
 
 .chat-image {
@@ -1235,6 +2075,86 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   border: 1px solid #cbd5e1;
   flex-shrink: 0;
+}
+
+.mention-popover {
+  position: absolute;
+  left: 52px;
+  bottom: calc(100% + 6px);
+  width: min(340px, calc(100% - 76px));
+  max-height: 260px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  z-index: 20;
+  padding: 4px;
+}
+
+.mention-popover-header {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.mention-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.mention-option:hover,
+.mention-option.is-selected {
+  background: #eef2ff;
+}
+
+.mention-option-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mention-option-avatar.is-all {
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 13px;
+}
+
+.member-manage-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.member-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #f1f5f9;
+  background: #f8fafc;
+}
+
+.text-xxs {
+  font-size: 10.5px;
 }
 
 .lightbox-stage {

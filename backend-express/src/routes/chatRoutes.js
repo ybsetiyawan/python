@@ -30,10 +30,14 @@ function withUpload(middleware) {
         });
       }
 
-      return res.status(400).json({
-        success: false,
-        message: err?.message || 'Gagal memproses file upload'
-      });
+      if (err instanceof multer.MulterError) {
+        return res.status(400).json({
+          success: false,
+          message: err.message || 'Gagal memproses file upload'
+        });
+      }
+
+      return next(err);
     });
   };
 }
@@ -45,9 +49,14 @@ router.get('/online', chatController.getOnlineUsers);
 router.get('/rooms', chatController.listRooms);
 router.post('/rooms/direct', chatController.createDirectRoom);
 router.post('/rooms/group', chatController.createGroupRoom);
+
 router.post('/rooms/:roomId/members', chatController.addGroupMembers);
+router.delete('/rooms/:roomId/members/:targetUserId', chatController.kickGroupMember);
 
 router.get('/rooms/:roomId/messages', chatController.getMessages);
+router.get('/rooms/:roomId/unread-mentions', chatController.getUnreadMentions);
+router.post('/rooms/:roomId/mentions/:messageId/read', chatController.markMentionRead);
+
 router.post(
   '/rooms/:roomId/upload',
   withUpload(chatController.uploadAttachmentMiddleware),
